@@ -115,7 +115,7 @@ ranges. The default is Q64 with `sparsity_ratio=0.80` and
 `layer_sparsity_bands=()`, so every sparse layer drops 80% of routed visual
 block pairs. Explicit layer bands remain available as overrides.
 
-`SparseConfig.maxpool_weight` is finite in `[0, 1]` and defaults to `0`. On
+`SparseConfig.maxpool_weight` is finite in `[0, 1]` and defaults to `0.2`. On
 SM89 and SM120 Q64/Q128, let `w = maxpool_weight`; the independently normalized
 routing probability is
 
@@ -128,6 +128,7 @@ Mean and elementwise max descriptors use the same ragged Q/K block traversal;
 invalid padding tokens do not participate in the maximum. Weight `0` preserves
 the legacy mean-only path without max-pool allocation, weight `1` runs only the
 max probability map, and an interior weight computes and fuses both maps.
+Private K-tail or Jensen experiments must explicitly set `maxpool_weight=0`.
 SM89 and SM120 both fuse max descriptors into their existing donor-first Q/K
 preparation traversal. Thus the disabled path performs no max allocation or
 max reduction, while an enabled path adds no second raw-Q/K traversal.

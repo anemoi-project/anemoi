@@ -127,8 +127,6 @@ using OutputSmem = smem_t<SwizzleMode::k128B, HeadDim / kPackHalf>;
 
 constexpr uint8_t kMxProbabilityScaleBits = 119U;  // E8M0 2^-8.
 constexpr float kMxProbabilityInverseScale = 256.0f;
-constexpr uint8_t kNvProbabilityScaleBits = 126U;  // E4M3 448.
-constexpr float kNvProbabilityInverseScale = 6.0f;
 constexpr float kNvProbabilityGlobalScale = 1.0f / (6.0f * 448.0f);
 
 template <uint32_t NumTilesQ, uint32_t NumTilesV>
@@ -602,18 +600,18 @@ __device__ __forceinline__ uint32_t pack_nvfp4_e2m1x8(
 
 template <uint32_t TileBase, uint32_t Component>
 __device__ __forceinline__ uint32_t pack_nvfp4_probability_fragment(
-    float (&scores)[8][4]) {
+    float (&scores)[8][4], float inverse_scale) {
   static_assert((TileBase == 0 || TileBase == 4) &&
                 (Component == 0 || Component == 2));
   return pack_nvfp4_e2m1x8(
-      scores[TileBase + 0][Component + 1] * kNvProbabilityInverseScale,
-      scores[TileBase + 0][Component + 0] * kNvProbabilityInverseScale,
-      scores[TileBase + 1][Component + 1] * kNvProbabilityInverseScale,
-      scores[TileBase + 1][Component + 0] * kNvProbabilityInverseScale,
-      scores[TileBase + 2][Component + 1] * kNvProbabilityInverseScale,
-      scores[TileBase + 2][Component + 0] * kNvProbabilityInverseScale,
-      scores[TileBase + 3][Component + 1] * kNvProbabilityInverseScale,
-      scores[TileBase + 3][Component + 0] * kNvProbabilityInverseScale);
+      scores[TileBase + 0][Component + 1] * inverse_scale,
+      scores[TileBase + 0][Component + 0] * inverse_scale,
+      scores[TileBase + 1][Component + 1] * inverse_scale,
+      scores[TileBase + 1][Component + 0] * inverse_scale,
+      scores[TileBase + 2][Component + 1] * inverse_scale,
+      scores[TileBase + 2][Component + 0] * inverse_scale,
+      scores[TileBase + 3][Component + 1] * inverse_scale,
+      scores[TileBase + 3][Component + 0] * inverse_scale);
 }
 
 struct NvProbabilityFragment {
@@ -621,17 +619,79 @@ struct NvProbabilityFragment {
   uint32_t scale;
 };
 
-__device__ __forceinline__ NvProbabilityFragment
-prepare_nvfp4_probability(float (&current_scores)[4][8]) {
-  // K is pre-permuted within K32, so four local N8 score fragments already
-  // form the native PV A register.  No cross-lane data transpose is needed.
+// SageAttention3 d1a57a5 softmax_fused.h: reuse the K16 group maxima for
+// the row reduction. Keep this specialization NV-only: other phases retain
+// their existing softmax, accumulator domain and instruction scheduling.
+template <uint32_t NumTilesV>
+__device__ __forceinline__ NvProbabilityFragment prepare_nvfp4_probability(
+    float (&current_scores)[4][8], float (&ro)[NumTilesV][8],
+    float (&m)[2], float (&d)[2], float score_scale) {
+  // The Sage K32 permutation maps each local eight-value fragment plus
+  // xor-1's fragment to one physical K16 group. xor-2 joins the two groups.
   float (&scores)[8][4] = *reinterpret_cast<float (*)[8][4]>(current_scores);
-  NvProbabilityFragment result{
-      {pack_nvfp4_probability_fragment<0, 0>(scores),
-       pack_nvfp4_probability_fragment<0, 2>(scores),
-       pack_nvfp4_probability_fragment<4, 0>(scores),
-       pack_nvfp4_probability_fragment<4, 2>(scores)},
-      0x7e7e7e7eU};
+  NvProbabilityFragment result;
+  uint32_t scales[2] = {};
+#pragma unroll
+  for (uint32_t row = 0; row < 2; ++row) {
+    float group_max[2];
+#pragma unroll
+    for (uint32_t half = 0; half < 2; ++half) {
+      float maximum = -5000000.0f;
+#pragma unroll
+      for (uint32_t tile = half * 4; tile < half * 4 + 4; ++tile) {
+        maximum = fmaxf(maximum, fmaxf(scores[tile][row * 2], scores[tile][row * 2 + 1]));
+      }
+      group_max[half] = fmaxf(maximum, __shfl_xor_sync(0xffffffffU, maximum, 1));
+    }
+    float row_max = fmaxf(group_max[0], group_max[1]);
+    row_max = fmaxf(row_max, __shfl_xor_sync(0xffffffffU, row_max, 2));
+    const float previous = m[row];
+    m[row] = fmaxf(previous, row_max * score_scale);
+    const float rescale = math::ptx_exp2(previous - m[row]);
+    d[row] *= rescale;
+#pragma unroll
+    for (uint32_t fv = 0; fv < NumTilesV; ++fv) {
+      ro[fv][row * 2] *= rescale;
+      ro[fv][row * 2 + 1] *= rescale;
+      ro[fv][row * 2 + 4] *= rescale;
+      ro[fv][row * 2 + 5] *= rescale;
+    }
+    // Convert both scale bytes together and exchange one packed word.
+    __nv_fp8x2_e4m3 encoded;
+    encoded.__x = __nv_cvt_float2_to_fp8x2(make_float2(
+        math::ptx_exp2(fmaf(group_max[0], score_scale, -m[row])) * 448.0f,
+        math::ptx_exp2(fmaf(group_max[1], score_scale, -m[row])) * 448.0f),
+        __NV_SATFINITE, __NV_E4M3);
+    const float2 decoded = static_cast<float2>(encoded);
+    const uint32_t bits = encoded.__x;
+    scales[row] = __byte_perm(bits, __shfl_xor_sync(0xffffffffU, bits, 2), 0x5140);
+#pragma unroll
+    for (uint32_t half = 0; half < 2; ++half) {
+      // Divide by the encoded scale; masked/underflowed groups stay zero.
+      const float scale = half == 0 ? decoded.x : decoded.y;
+      const float inverse = scale == 0.0f ? 0.0f :
+          (6.0f * 448.0f) * math::ptx_rcp(scale);
+#pragma unroll
+      for (uint32_t tile = half * 4; tile < half * 4 + 4; ++tile) {
+        scores[tile][row * 2] = math::ptx_exp2(fmaf(scores[tile][row * 2], score_scale, -m[row]));
+        scores[tile][row * 2 + 1] = math::ptx_exp2(fmaf(scores[tile][row * 2 + 1], score_scale, -m[row]));
+      }
+#pragma unroll
+      for (uint32_t tile = half * 4; tile < half * 4 + 4; tile += 2) {
+        d[row] += scores[tile][row * 2] + scores[tile][row * 2 + 1] +
+            scores[tile + 1][row * 2] + scores[tile + 1][row * 2 + 1];
+      }
+      if (half == 0) {
+        if (row == 0) result.data[0] = pack_nvfp4_probability_fragment<0, 0>(scores, inverse);
+        else result.data[1] = pack_nvfp4_probability_fragment<0, 2>(scores, inverse);
+      } else {
+        if (row == 0) result.data[2] = pack_nvfp4_probability_fragment<4, 0>(scores, inverse);
+        else result.data[3] = pack_nvfp4_probability_fragment<4, 2>(scores, inverse);
+      }
+    }
+  }
+  // Native 4X selectors consume row 0 from quad lane 0 and row 1 from lane 1.
+  result.scale = (get_lane_id() & 3U) == 0 ? scales[0] : scales[1];
   return result;
 }
 

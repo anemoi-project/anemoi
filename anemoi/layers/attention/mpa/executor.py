@@ -626,7 +626,7 @@ def sm89_ragged_h3_attention(
     prefix_query_precision: str = "auto",
     smooth_k: bool = False,
     diag_jensen: bool = False,
-    maxpool_weight: float = 0.0,
+    maxpool_weight: float = 0.2,
     enable_anchors: bool = False,
 ) -> torch.Tensor:
     """Run ragged 2-D routing through the native Q64/Q128 x K64 kernel."""
@@ -891,7 +891,7 @@ def sm120_ragged_h3_attention(
     prefix_query_precision: str = "auto",
     draftmap_proxy: str = "mean",
     diag_jensen: bool = False,
-    maxpool_weight: float = 0.0,
+    maxpool_weight: float = 0.2,
     enable_anchors: bool = False,
     profile_nvtx: bool = False,
     nvfp4_scales: tuple[float, float, float] = (1.0, 1.0, 1.0),
@@ -1239,7 +1239,7 @@ def execute_ragged_attention(
     fp16_ratio: float,
     prefix_kv_precision: str,
     prefix_query_precision: str,
-    maxpool_weight: float = 0.0,
+    maxpool_weight: float = 0.2,
     nvfp4_scales: tuple[float, float, float] = (1.0, 1.0, 1.0),
     smooth_k: bool = False,
 ) -> torch.Tensor:

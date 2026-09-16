@@ -350,7 +350,7 @@ class SM120D64CudaTests(unittest.TestCase):
             out = sm120_ragged_h3_attention(*(x.transpose(1, 2) for x in raw), prefix_tokens=0,
                 video_shape=(1, 1, 197), layer=0, sparsity_ratio=0., query_block_size=64,
                 retained_nvfp4_ratio=0., retained_int8_ratio=1., retained_fp16_ratio=0.,
-                draftmap_proxy=f"k_tail_r{rank}")
+                draftmap_proxy=f"k_tail_r{rank}", maxpool_weight=0.0)
             dense = dense_reference(*raw).transpose(1, 2)
             self.assertLess(quality(out, dense)["relative_l2"], .08)
 

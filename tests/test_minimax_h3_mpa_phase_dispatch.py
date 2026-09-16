@@ -78,6 +78,7 @@ class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
                 fp8_ratio=0.0,
                 int8_ratio=1.0,
                 fp16_ratio=0.0,
+                maxpool_weight=0.0,
                 layer_draftmap_bands=(
                     (38, 39, "k_tail_r1"),
                     (42, 43, "k_tail_r2"),
@@ -108,6 +109,7 @@ class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
             H3MPAConfig(
                 video_shape=(1, 1, 64),
                 prefix_tokens=64,
+                maxpool_weight=0.0,
                 draftmap_proxy="k_tail_r1",
             )
         )
@@ -336,6 +338,7 @@ class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
                 prefix_tokens=64,
                 query_block_size=128,
                 prefix_kv_precision="nvfp4",
+                maxpool_weight=0.0,
                 diag_jensen=True,
             )
         )
@@ -391,13 +394,13 @@ class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
         ]
         self.assertEqual(query_parameter.default, "auto")
 
-    def test_sm120_entry_maxpool_weight_defaults_to_zero(self) -> None:
+    def test_sm120_entry_maxpool_weight_defaults_to_point_two(self) -> None:
         parameter = inspect.signature(
             native.sm120_ragged_h3_attention
         ).parameters.get("maxpool_weight")
 
         self.assertIsNotNone(parameter)
-        self.assertEqual(parameter.default, 0.0)
+        self.assertEqual(parameter.default, 0.2)
 
     def test_sm120_entry_validates_maxpool_weight_before_launch(self) -> None:
         q = Mock(

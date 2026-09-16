@@ -95,7 +95,7 @@ class H3MPAConfig:
     diag_jensen: bool = False
     enable_anchors: bool = False
     strict: bool = True
-    maxpool_weight: float = 0.0
+    maxpool_weight: float = _FROZEN_SPARSE_CONFIG.maxpool_weight
     smooth_k: bool = False
 
     def __post_init__(self) -> None:

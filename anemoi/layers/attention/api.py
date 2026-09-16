@@ -40,7 +40,7 @@ class SparseConfig:
     query_block_size: int = 64
     sparsity_ratio: float = 0.80
     layer_sparsity_bands: tuple[tuple[int, int, float], ...] = ()
-    maxpool_weight: float = 0.0
+    maxpool_weight: float = 0.2
 
     def __post_init__(self) -> None:
         if type(self.query_block_size) is not int or self.query_block_size not in (64, 128):

@@ -212,8 +212,8 @@ class SM120PhaseComposerTests(unittest.TestCase):
         phase = fragment[start:end]
         self.assertNotIn("static_assert(kCtaQ == 128", phase)
         self.assertIn("if constexpr (num_tiles_q == 2)", phase)
-        self.assertIn("prepare_nvfp4_probability(rs[0])", phase)
-        self.assertIn("prepare_nvfp4_probability(rs[1])", phase)
+        self.assertIn("prepare_nvfp4_probability(rs[0], ro[0], m[0], d[0], nv_score_scale)", phase)
+        self.assertIn("prepare_nvfp4_probability(rs[1], ro[1], m[1], d[1], nv_score_scale)", phase)
         source = SOURCE.read_text()
         self.assertIn("NumTilesQ == 1 || NumTilesQ == 2", source)
         self.assertNotIn("NumTilesQ == 2 && NumTilesK == 4", source)

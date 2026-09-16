@@ -22,3 +22,6 @@ checkpoints/
 *.ckpt
 
 !asserts/visualization/videos/*.mp4
+
+# Experimental results belong on experiment branches.
+/results/

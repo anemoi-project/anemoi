@@ -94,6 +94,7 @@ _MPA_PROFILES: dict[str, dict[str, Any]] = {
     MPA_MAINLINE_CANDIDATE: {
         "video_sparsity_ratio": _FROZEN_SPARSE_CONFIG.sparsity_ratio,
         "query_block_size": _FROZEN_SPARSE_CONFIG.query_block_size,
+        "maxpool_weight": _FROZEN_SPARSE_CONFIG.maxpool_weight,
         "layer_sparsity_bands": _FROZEN_SPARSE_CONFIG.layer_sparsity_bands,
         "average_sparse_layer_sparsity_ratio": 0.80,
         "precision": {
@@ -436,7 +437,7 @@ def _apply_mpa_config(profile: dict[str, Any], config: dict[str, Any]) -> None:
         raise ValueError("K-tail requires portable Q64 native phases")
     if k_tail_enabled and profile.get("diag_jensen", False):
         raise ValueError("K-tail cannot be combined with diag_jensen")
-    maxpool_weight = float(profile.get("maxpool_weight", 0.0))
+    maxpool_weight = float(profile.get("maxpool_weight", _FROZEN_SPARSE_CONFIG.maxpool_weight))
     if maxpool_weight != 0.0 and (
         profile.get("diag_jensen", False) or k_tail_enabled
     ):
@@ -454,6 +455,8 @@ def _apply_mpa_config(profile: dict[str, Any], config: dict[str, Any]) -> None:
             "exact per-head global top-k; missing same-frame ragged adjacency "
             "anchors replace the weakest lowest-precision selections"
         )
+    else:
+        profile["route_note"] = "Mean pooled-QK routing with exact per-head global top-k"
 
     base = float(profile["video_sparsity_ratio"])
     per_layer = [base] * 50
@@ -506,8 +509,7 @@ def _resolved_candidate(
             "sink_mode": "prefix",
         }
     profile = dict(_MPA_PROFILES[name])
-    if mpa_config is not None:
-        _apply_mpa_config(profile, mpa_config)
+    _apply_mpa_config(profile, mpa_config or {})
     if fp8_ratio is not None:
         assert fp16_ratio is not None
         if int(profile.get("query_block_size", 64)) != 64:
@@ -810,7 +812,7 @@ def _make_mpa_attention(
             enable_anchors=candidate.get("enable_anchors", False),
             smooth_k=candidate.get("smooth_k", False),
             strict=True,
-            maxpool_weight=candidate.get("maxpool_weight", 0.0),
+            maxpool_weight=candidate.get("maxpool_weight", _FROZEN_SPARSE_CONFIG.maxpool_weight),
         )
     )
 

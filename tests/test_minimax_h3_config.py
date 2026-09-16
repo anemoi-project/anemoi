@@ -51,7 +51,7 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
         )
 
     def test_maxpool_weight_validates_probability_fusion_contract(self) -> None:
-        self.assertEqual(H3MPAConfig().maxpool_weight, 0.0)
+        self.assertEqual(H3MPAConfig().maxpool_weight, 0.2)
         for value in (0, 0.25, 1):
             with self.subTest(valid=value):
                 self.assertEqual(
@@ -108,6 +108,21 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
         )
         self.assertEqual(attention.config.maxpool_weight, 0.25)
 
+    def test_default_and_mean_only_override_reach_constructed_attention(self) -> None:
+        for config, weight in ((None, 0.2), ({"maxpool_weight": 0.0}, 0.0)):
+            with self.subTest(config=config):
+                policy = _resolved_candidate(MPA_MAINLINE_CANDIDATE, mpa_config=config)
+                attention = _make_mpa_attention(
+                    policy, prefix_tokens=64, video_shape=(1, 1, 64)
+                )
+                self.assertEqual(policy["maxpool_weight"], weight)
+                self.assertEqual(attention.config.maxpool_weight, weight)
+                if weight == 0.0:
+                    self.assertEqual(
+                        policy["route_note"],
+                        "Mean pooled-QK routing with exact per-head global top-k",
+                    )
+
     def test_runner_rejects_invalid_maxpool_combinations(self) -> None:
         for value, exception in (
             (True, TypeError),
@@ -145,7 +160,7 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
         self.assertNotIn("mpa_config_set", launcher)
         self.assertNotIn("mpa-sm120-q64-int8.yaml", launcher)
 
-    def test_released_policy_freezes_mean_without_jensen_or_anchors(self) -> None:
+    def test_released_policy_uses_maxpool_without_jensen_or_anchors(self) -> None:
         config = _read_mpa_config(DEFAULT_MPA_CONFIG)
         policy = _resolved_candidate(
             MPA_MAINLINE_CANDIDATE,
@@ -168,7 +183,8 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
 
         self.assertEqual(
             policy["route_note"],
-            "Mean pooled-QK routing with exact per-head global top-k",
+            "Mean/MaxPool probability fusion (maxpool_weight=0.2) "
+            "with exact per-head global top-k",
         )
 
     def test_custom_sparsity_route_note_remains_schedule_neutral(self) -> None:
@@ -179,7 +195,8 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
 
         self.assertEqual(
             policy["route_note"],
-            "Mean pooled-QK routing with exact per-head global top-k",
+            "Mean/MaxPool probability fusion (maxpool_weight=0.2) "
+            "with exact per-head global top-k",
         )
 
     def test_released_skip_policy_describes_active_behavior(self) -> None:
@@ -372,6 +389,7 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
             "dense_first_steps": 4,
             "dense_first_layers": 1,
             "diag_jensen": True,
+            "maxpool_weight": 0.0,
         }
         policy = _resolved_candidate(
             MPA_MAINLINE_CANDIDATE,
@@ -445,6 +463,7 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
             fp16_ratio=0.0,
             draftmap_proxy="mean",
             layer_draftmap_bands=bands,
+            maxpool_weight=0.0,
         )
         policy = _resolved_candidate(
             MPA_MAINLINE_CANDIDATE,
@@ -455,6 +474,7 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
                 "fp16_ratio": 0.0,
                 "draftmap_proxy": "mean",
                 "layer_draftmap_bands": [list(band) for band in bands],
+                "maxpool_weight": 0.0,
             },
         )
 
@@ -482,7 +502,7 @@ class MiniMaxH3MPAConfigTests(unittest.TestCase):
                     (19, 21, "mean"),
                 ),
             )
-        self.assertEqual(H3MPAConfig(draftmap_proxy="k_tail_r1").draftmap(0), "k_tail_r1")
+        self.assertEqual(H3MPAConfig(draftmap_proxy="k_tail_r1", maxpool_weight=0.0).draftmap(0), "k_tail_r1")
         with self.assertRaisesRegex(ValueError, "portable Q64"):
             H3MPAConfig(
                 **{**sm120, "query_block_size": 128},

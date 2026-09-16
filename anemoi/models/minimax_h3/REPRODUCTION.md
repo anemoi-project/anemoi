@@ -230,7 +230,7 @@ The fields have the following meanings:
 | `prefix_kv_precision`, `prefix_query_precision` | Prefix K/V and prefix-query arithmetic precision. The production value is `int8` on both SM89 and SM120. Unsupported architecture/precision combinations are rejected before kernel launch. |
 | `sparsity_ratio` | Fraction of routed video block pairs dropped outside `layer_sparsity_bands`. The frozen default is `0.80` for every sparse layer. |
 | `layer_sparsity_bands` | Zero-based, half-open per-layer overrides. The canonical file inherits the empty default `()` from `SparseConfig`, so no layer changes the global 80% sparsity unless bands are supplied explicitly. |
-| `maxpool_weight` | SM89/SM120 Q64/Q128 Mean/MaxPool routing blend in `[0, 1]`. The default `0` preserves mean-only routing; `1` is max-only; interior values fuse independently normalized mean and max probability maps. |
+| `maxpool_weight` | SM89/SM120 Q64/Q128 Mean/MaxPool routing blend in `[0, 1]`. The default `0.2` blends 80% mean and 20% max probability; `0` selects mean-only routing; `1` is max-only; interior values fuse independently normalized mean and max probability maps. |
 | `nvfp4_ratio`, `int8_ratio`, `fp16_ratio` | Stable retained-block precision fractions. They must be finite, nonnegative, and sum to one. The production value is pure INT8. SM89 accepts only INT8/FP16; NVFP4 requires SM120. |
 | `dense_first_steps` | Number of initial denoising steps that use original-dtype dense SDPA for every transformer layer. The released value is 10. |
 | `dense_first_layers` | Number of leading transformer layers that remain dense at every denoising step. With value 2, zero-based layers 0 and 1 remain dense after the initial dense-only steps. |

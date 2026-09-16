@@ -62,8 +62,8 @@ SM89 and SM120 Q64/Q128 also accept a configurable Mean/MaxPool routing blend:
 sparse = SparseConfig(query_block_size=128, maxpool_weight=0.5)
 ```
 
-`maxpool_weight` is finite in `[0, 1]` and defaults to the existing mean-only
-routing at `0`.
+`maxpool_weight` is finite in `[0, 1]` and defaults to `0.2`
+(80% mean probability + 20% max probability). Set `0` for mean-only routing.
 
 ## Installation
 

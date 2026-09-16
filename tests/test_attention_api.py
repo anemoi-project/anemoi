@@ -130,7 +130,7 @@ class AttentionAPITests(unittest.TestCase):
         self.assertEqual(sparse.layer_sparsity_bands, ())
 
     def test_sparse_config_validates_maxpool_weight(self) -> None:
-        self.assertEqual(anemoi.SparseConfig().maxpool_weight, 0.0)
+        self.assertEqual(anemoi.SparseConfig().maxpool_weight, 0.2)
         for value in (0, 0.25, 1):
             with self.subTest(value=value):
                 self.assertEqual(
@@ -229,6 +229,7 @@ class AttentionAPITests(unittest.TestCase):
                 )
                 self.assertIs(result, output)
                 operation.assert_called_once()
+                self.assertEqual(operation.call_args.kwargs["maxpool_weight"], 0.2)
 
     def test_nvfp4_dispatch_uses_unity_default_and_independent_explicit_scales(self) -> None:
         from anemoi.layers.attention.mpa import executor

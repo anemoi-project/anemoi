@@ -46,9 +46,9 @@
 #else
           padded_kv_len;
 #endif
-      for (uint32_t iteration = 0; iteration < nv_iterations; ++iteration) {
-        const uint32_t absolute_stage =
-            static_cast<uint32_t>(low_lut[iteration]);
+      // K and V use disjoint tiles. Prefetch next K after the current QK
+      // consumer; overlap it with PV, and next V with the next QK.
+      const auto prefetch_k = [&](uint32_t absolute_stage) {
         const uint8_t* k_source = reinterpret_cast<const uint8_t*>(
 #if MPA_THREE_PHASE
             k4
@@ -72,6 +72,12 @@
         copy_nvfp4_async_contiguous<k_scale_bytes, threads>(
             k_scale_tile, k_scale_source, cta_thread);
         cp_async::commit_group();
+      };
+      prefetch_k(static_cast<uint32_t>(low_lut[0]));
+      cp_async::wait_group<0>();
+      __syncthreads();
+      for (uint32_t iteration = 0; iteration < nv_iterations; ++iteration) {
+        const uint32_t absolute_stage = static_cast<uint32_t>(low_lut[iteration]);
 
         const uint8_t* v_source =
             reinterpret_cast<const uint8_t*>(
@@ -99,29 +105,40 @@
             v_scale_tile, v_scale_source, cta_thread);
         cp_async::commit_group();
 
-        cp_async::wait_group<1>();
-        __syncthreads();
         float rs[num_tiles_q][num_tiles_k][8];
         compute_nvfp4_qk<HeadDim>(
             q_data, q_scale_data, k_tile, k_scale_tile, rs);
+        __syncthreads();
         const uint32_t valid_k = static_cast<uint32_t>(
             valid_k_counts[batch_id * num_physical_stages + absolute_stage]);
-        const uint32_t k_index_base =
-            get_warp_idx_k<num_warps_q, num_warps_k>() * kWarpK +
-            2 * (lane_id % 4);
-        apply_out_of_bound_mask<num_tiles_q, num_tiles_k>(
-            k_index_base, rs, valid_k);
-        update_mdo<
-            num_tiles_q, num_tiles_k, num_tiles_v, false, false, false>(
-            rs, ro, m, d, nv_score_scale);
-        accumulate_d<num_tiles_q, num_tiles_k, ComputeUnit::kCudaCore>(rs, d);
+        if (valid_k < kCtaK) {
+#pragma unroll
+          for (uint32_t fq = 0; fq < num_tiles_q; ++fq) {
+#pragma unroll
+            for (uint32_t fk = 0; fk < num_tiles_k; ++fk) {
+#pragma unroll
+              for (uint32_t e = 0; e < 8; ++e) {
+                const uint32_t column = fk * 16 + 8 * (e / 4) + 2 * (lane_id % 4) + e % 2;
+                const uint32_t local = column % 32;
+                const uint32_t natural = column - local + (local / 8) * 2 +
+                    ((local % 8) / 2) * 8 + local % 2;
+                if (natural >= valid_k) rs[fq][fk][e] = -5000000.0f;
+              }
+            }
+          }
+        }
         const NvProbabilityFragment probability0 =
-            prepare_nvfp4_probability(rs[0]);
+            prepare_nvfp4_probability(rs[0], ro[0], m[0], d[0], nv_score_scale);
         NvProbabilityFragment probability1{};
         if constexpr (num_tiles_q == 2) {
-          probability1 = prepare_nvfp4_probability(rs[1]);
+          probability1 = prepare_nvfp4_probability(rs[1], ro[1], m[1], d[1], nv_score_scale);
         }
-        cp_async::wait_group<0>();
+        // Issue the next K copy after score registers die, keeping address
+        // arithmetic out of the softmax/quantization register-pressure peak.
+        const bool has_next = iteration + 1 < nv_iterations;
+        if (has_next) prefetch_k(static_cast<uint32_t>(low_lut[iteration + 1]));
+        if (has_next) cp_async::wait_group<1>();
+        else cp_async::wait_group<0>();
         __syncthreads();
         accumulate_nvfp4_pv<HeadDim>(
             ro[0], probability0, v_tile, v_scale_tile);
@@ -129,6 +146,7 @@
           accumulate_nvfp4_pv<HeadDim>(
               ro[1], probability1, v_tile, v_scale_tile);
         }
+        cp_async::wait_group<0>();
         __syncthreads();
       }
 
