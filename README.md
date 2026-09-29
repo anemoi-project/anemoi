@@ -2,8 +2,10 @@
 
 [Project Homepage](anemoi-project.github.io)
 
+[Recent Paper](https://arxiv.org/pdf/2609.32628)
+
 Anemoi is a high-performance visual generation, with a special focus on video generation.
-Unlike existing approaches that operate primarily on flattened 1D token sequences for attention design, Anemoi reasons over spatially structured 2D visual regions ([Draft Attention](https://arxiv.org/pdf/2505.14708)) to identify redundancy and adaptively route attention computation.
+Unlike existing approaches that operate primarily on flattened 1D token sequences for attention design, Anemoi reasons over spatially structured 2D visual regions to identify redundancy and adaptively route attention computation.
 
 Currently, Anemoi supports adaptive compact ragged 2-D routing and native
 Mixed-Precision Attention (MPA) on SM89 and SM120. The executable model family
