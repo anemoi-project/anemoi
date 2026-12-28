@@ -101,3 +101,22 @@ routing. Its backend-call event time includes internal scheduling; use its
 profiling iteration and Nsight kernel breakdown for true mainloop-only time.
 The cuDNN API always returns natural LSE in this version; the historical E0c
 operator has no LSE. This distinction is recorded, not hidden.
+
+## Opt-in complete attention dispatch
+
+`ANEMOI_SPARSE_BACKEND=cudnn` selects the integrated executor on SM90/SM120
+pure-FP16 Q64 paths. The original gather/pooling and global router run unchanged.
+Only their logical IDs are lowered for cuDNN; Dense Prefix Query, stream waits
+and inverse output assembly are retained. Unsupported precision or Q128 requests
+raise instead of silently changing dtype, routing or backend.
+
+On SM90 the ablation switches are E0c=`legacy/legacy`, E1=`legacy/native`,
+E2=`cudnn/legacy`, E3=`cudnn/native`, in backend/preparation order. The native
+preparation switch is not an SM120 optimization: its original pure-FP16 branch
+already skips quantized operand generation. SM120 uses E0c/E2 until its distinct
+packing/pooling bottlenecks have been profiled and optimized independently.
+
+`benchmarks/validate_integrated_sparse.py` runs the actual complete executor and
+checks every selected logical ID/count against E0c, then compares the restored
+original-order output with independent FP32 masked attention. This includes all
+Prefix Queries and Video Queries, not only a standalone sparse mainloop.

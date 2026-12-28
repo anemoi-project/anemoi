@@ -61,6 +61,15 @@ _SM120_PHASE_NAMES = ("nvfp4", "int8", "mxfp8", "fp16")
 _SM120_PREFIX_QUERY_PRECISIONS = ("auto", "fp16", "int8", "mxfp8", "nvfp4")
 
 
+def _sparse_execution_backend(query_block_size: int, pure_fp16: bool) -> str:
+    backend = os.environ.get("ANEMOI_SPARSE_BACKEND", "legacy")
+    if backend not in ("legacy", "cudnn"):
+        raise ValueError("ANEMOI_SPARSE_BACKEND must be legacy or cudnn")
+    if backend == "cudnn" and (query_block_size != 64 or not pure_fp16):
+        raise ValueError("cuDNN integration requires the original pure FP16 Q64 route and Prefix")
+    return backend
+
+
 def _warmup_sync(stage: str, device: torch.device) -> None:
     if os.environ.get("ANEMOI_MPA_WARMUP_SYNC") != "1":
         return
@@ -688,6 +697,11 @@ def sm89_ragged_h3_attention(
     )
     prefix_kv_int8 = prefix_tokens == 0 or resolved_prefix_kv == "int8"
     prefix_query_int8 = prefix_tokens > 0 and resolved_prefix_query == "int8"
+    execution_backend = _sparse_execution_backend(
+        query_block_size,
+        ratios[0] == 0.0 and not prefix_query_int8
+        and (prefix_tokens == 0 or not prefix_kv_int8),
+    )
 
     preparation_mode = os.environ.get("ANEMOI_FP16_PREPARATION", "legacy")
     if preparation_mode not in ("legacy", "native"):
@@ -839,35 +853,50 @@ def sm89_ragged_h3_attention(
         int8_ratio=ratios[0],
         fp16_ratio=ratios[1],
     )
-    ids, fp8_counts, fp16_counts = sm89_h3_materialize_route(
-        route.block_ids,
-        route.nvfp4_counts,
-        route.fp8_counts,
-        route.fp16_counts,
-        query_block=query_block_size,
-        prefix_blocks=prefix_blocks,
-        prefix_int8=prefix_kv_int8,
-    )
+    if execution_backend == "cudnn":
+        from .backends.native_sparse import cudnn_sparse_attention, lower_explicit_metadata
+
+        native_metadata = lower_explicit_metadata(route.block_ids, route.fp16_counts, prefix_blocks)
+        ids = native_metadata.indices
+        fp8_counts, fp16_counts = route.fp8_counts, native_metadata.counts
+    else:
+        ids, fp8_counts, fp16_counts = sm89_h3_materialize_route(
+            route.block_ids,
+            route.nvfp4_counts,
+            route.fp8_counts,
+            route.fp16_counts,
+            query_block=query_block_size,
+            prefix_blocks=prefix_blocks,
+            prefix_int8=prefix_kv_int8,
+        )
     _warmup_sync("native DraftMap route and materialization", q_bshd.device)
 
     del prefix_counts, video_counts
     del key_video, q_pool, k_pool, q_max_pool, k_max_pool
     del q_second, k_second, probability, route
-    video_output, _ = native_k64_mixed_attention(
-        q_packed,
-        key_fp16,
-        value_fp16,
-        ids,
-        fp8_counts,
-        ids,
-        fp16_counts,
-        valid_k,
-        fp16_prefix_blocks=0 if prefix_kv_int8 else prefix_blocks,
-        prepared_operands=prepared_operands,
-        active_int8=ratios[0] > 0.0 or (prefix_tokens > 0 and prefix_kv_int8),
-        active_fp16=ratios[1] > 0.0 or (prefix_tokens > 0 and not prefix_kv_int8),
-        query_block=query_block_size,
-    )
+    if execution_backend == "cudnn":
+        video_output, _ = cudnn_sparse_attention(
+            q_packed, key_fp16, value_fp16, native_metadata, valid_k,
+            softmax_scale=q_packed.size(-1) ** -0.5,
+            allow_empty=prefix_blocks == 0,
+        )
+        del native_metadata
+    else:
+        video_output, _ = native_k64_mixed_attention(
+            q_packed,
+            key_fp16,
+            value_fp16,
+            ids,
+            fp8_counts,
+            ids,
+            fp16_counts,
+            valid_k,
+            fp16_prefix_blocks=0 if prefix_kv_int8 else prefix_blocks,
+            prepared_operands=prepared_operands,
+            active_int8=ratios[0] > 0.0 or (prefix_tokens > 0 and prefix_kv_int8),
+            active_fp16=ratios[1] > 0.0 or (prefix_tokens > 0 and not prefix_kv_int8),
+            query_block=query_block_size,
+        )
     _warmup_sync("mixed attention", q_bshd.device)
     del q_packed, key_fp16, value_fp16, valid_k, ids
     current_stream.wait_stream(prefix_stream)
@@ -983,6 +1012,9 @@ def sm120_ragged_h3_attention(
     )
     phases = (
         video_phases if prefix_phase is None else _active_sm120_phases(video_phases, prefix_phase)
+    )
+    execution_backend = _sparse_execution_backend(
+        query_block_size, phases == ("fp16",) and not native_prefix_int8,
     )
 
     frames, height, width = video_shape
@@ -1167,47 +1199,63 @@ def sm120_ragged_h3_attention(
         sparsity_ratio=float(sparsity_ratio),
         ratios=ratios,
     )
-    block_ids, nv_counts, middle_counts, fp16_counts = sm120_h3_materialize_route(
-        route.block_ids,
-        route.nvfp4_counts,
-        route.fp8_counts,
-        route.fp16_counts,
-        query_block_size=query_block_size,
-        prefix_blocks=prefix_blocks,
-        prefix_phase={
-            "nvfp4": 0,
-            "int8": 1,
-            "mxfp8": 1,
-            "fp16": 2,
-        }[prefix_phase or phases[0]],
-        prefix_first=prefix_phase is None or prefix_phase == phases[0],
-        has_fp16="fp16" in phases,
-    )
+    if execution_backend == "cudnn":
+        from .backends.native_sparse import cudnn_sparse_attention, lower_explicit_metadata
+
+        native_metadata = lower_explicit_metadata(route.block_ids, route.fp16_counts, prefix_blocks)
+        block_ids = native_metadata.indices
+        nv_counts, middle_counts = route.nvfp4_counts, route.fp8_counts
+        fp16_counts = native_metadata.counts
+    else:
+        block_ids, nv_counts, middle_counts, fp16_counts = sm120_h3_materialize_route(
+            route.block_ids,
+            route.nvfp4_counts,
+            route.fp8_counts,
+            route.fp16_counts,
+            query_block_size=query_block_size,
+            prefix_blocks=prefix_blocks,
+            prefix_phase={
+                "nvfp4": 0,
+                "int8": 1,
+                "mxfp8": 1,
+                "fp16": 2,
+            }[prefix_phase or phases[0]],
+            prefix_first=prefix_phase is None or prefix_phase == phases[0],
+            has_fp16="fp16" in phases,
+        )
     _warmup_sync("SM120 DraftMap routing", q_bshd.device)
 
     if profile_nvtx:
         torch.cuda.nvtx.range_pop()
         torch.cuda.nvtx.range_push("anemoi.mpa_mainloop")
-    video_output, _ = _run_sm120_phases(
-        query_block_size=query_block_size,
-        ratios=ratios,
-        prefix_phase=prefix_phase,
-        query_fp16=query_fp16,
-        key_fp16=key_fp16,
-        value_fp16=value_fp16,
-        block_ids=block_ids,
-        nvfp4_counts=nv_counts,
-        middle_counts=middle_counts,
-        fp16_counts=fp16_counts,
-        valid_k_counts=valid_k,
-        layer=layer,
-        fp16_prefix_blocks=prefix_blocks,
-        prepared_nv_operands=nv_operands,
-        prepared_int8_operands=int8_operands,
-        prepared_mxfp8_operands=mxfp8_operands,
-        prepared_global_scales=global_scales,
-        nvfp4_scales=nvfp4_scales,
-    )
+    if execution_backend == "cudnn":
+        video_output, _ = cudnn_sparse_attention(
+            query_fp16, key_fp16, value_fp16, native_metadata, valid_k,
+            softmax_scale=query_fp16.size(-1) ** -0.5,
+            allow_empty=prefix_blocks == 0,
+        )
+        del native_metadata
+    else:
+        video_output, _ = _run_sm120_phases(
+            query_block_size=query_block_size,
+            ratios=ratios,
+            prefix_phase=prefix_phase,
+            query_fp16=query_fp16,
+            key_fp16=key_fp16,
+            value_fp16=value_fp16,
+            block_ids=block_ids,
+            nvfp4_counts=nv_counts,
+            middle_counts=middle_counts,
+            fp16_counts=fp16_counts,
+            valid_k_counts=valid_k,
+            layer=layer,
+            fp16_prefix_blocks=prefix_blocks,
+            prepared_nv_operands=nv_operands,
+            prepared_int8_operands=int8_operands,
+            prepared_mxfp8_operands=mxfp8_operands,
+            prepared_global_scales=global_scales,
+            nvfp4_scales=nvfp4_scales,
+        )
     if profile_nvtx:
         torch.cuda.nvtx.range_pop()
     del key_video, q_pool, k_pool, q_max_pool, k_max_pool
