@@ -103,7 +103,8 @@ TORCH_LIBRARY_FRAGMENT(mixed_attention, m) {
       "prepare_h3_sm89_int8_operands("
       "Tensor query, Tensor key, Tensor value, Tensor video_token_indices, "
       "Tensor video_slot_valid, Tensor video_valid_counts, int prefix_tokens, "
-      "int query_block_size, bool smooth_k, bool has_maxpool=False) "
+      "int query_block_size, bool smooth_k, bool has_maxpool=False, "
+      "bool quantize_operands=True) "
       "-> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, "
       "Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)");
   m.def(

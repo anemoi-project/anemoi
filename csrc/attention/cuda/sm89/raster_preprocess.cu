@@ -606,7 +606,8 @@ template <
     int32_t HeadDim,
     int32_t QueryBlock,
     bool SmoothK,
-    bool HasMaxPool>
+    bool HasMaxPool,
+    bool Quantize = true>
 __global__ void prepare_h3_sm89_qk_single_load_kernel(
     const InputT* __restrict__ query,
     const InputT* __restrict__ key,
@@ -702,7 +703,9 @@ __global__ void prepare_h3_sm89_qk_single_load_kernel(
           batch * stride_batch + head * stride_head +
               raw_token * stride_token + channel);
     }
-    tile[token * HeadDim + channel] = narrowed;
+    if constexpr (Quantize) {
+      tile[token * HeadDim + channel] = narrowed;
+    }
     const int64_t natural_row = is_query
         ? logical_block * QueryBlock + token
         : (is_prefix_key
@@ -723,10 +726,12 @@ __global__ void prepare_h3_sm89_qk_single_load_kernel(
     if constexpr (SmoothK) {
       if (!is_query && valid) stage_sum[group] += value;
     }
-    if constexpr (!SmoothK) {
+    if constexpr (Quantize && !SmoothK) {
       local_amax[group] = fmaxf(local_amax[group], fabsf(value));
-    } else if (is_query) {
-      local_amax[0] = fmaxf(local_amax[0], fabsf(value));
+    } else if constexpr (Quantize) {
+      if (is_query) {
+        local_amax[0] = fmaxf(local_amax[0], fabsf(value));
+      }
     }
   }
 
@@ -762,6 +767,7 @@ __global__ void prepare_h3_sm89_qk_single_load_kernel(
     }
   }
 
+  if constexpr (!Quantize) return;
   const bool quantize_here = !SmoothK || is_query;
   if (!quantize_here) return;
   const int32_t groups =
@@ -957,7 +963,7 @@ __global__ void prepare_h3_sm89_q128_key_single_load_kernel(
   }
 }
 
-template <typename InputT, int32_t HeadDim>
+template <typename InputT, int32_t HeadDim, bool CollectAmax = true>
 __global__ void prepare_h3_sm89_v_single_load_kernel(
     const InputT* __restrict__ value,
     const int64_t* __restrict__ video_token_indices,
@@ -1008,11 +1014,15 @@ __global__ void prepare_h3_sm89_v_single_load_kernel(
     const int64_t output_token = physical_stage * 64 + token;
     packed_v[(head_batch * key_physical_tokens + output_token) * HeadDim +
              channel] = narrowed;
-    amax = fmaxf(amax, fabsf(__half2float(narrowed)));
+    if constexpr (CollectAmax) {
+      amax = fmaxf(amax, fabsf(__half2float(narrowed)));
+    }
   }
-  stage_amax[
-      (head_batch * (key_physical_tokens / 64) + physical_stage) * HeadDim +
-      channel] = amax;
+  if constexpr (CollectAmax) {
+    stage_amax[
+        (head_batch * (key_physical_tokens / 64) + physical_stage) * HeadDim +
+        channel] = amax;
+  }
 }
 
 template <int32_t HeadDim>
@@ -1665,7 +1675,12 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
     int64_t prefix_tokens,
     int64_t query_block_size,
     bool smooth_k,
-    bool has_maxpool) {
+    bool has_maxpool,
+    bool quantize_operands) {
+  TORCH_CHECK(
+      quantize_operands || query_block_size == 64,
+      "FP16-only fused preparation currently requires Q64");
+  if (!quantize_operands) smooth_k = false;
   using namespace mpa::attention;
   check_raw_hnd(query, "query");
   check_raw_hnd(key, "key");
@@ -1743,17 +1758,23 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
       {query.size(0), query.size(1), key_physical_tokens, head_dim},
       fp16_options);
   auto packed_v = torch::empty_like(packed_k);
-  auto q8 = torch::empty(packed_q.sizes(), int8_options);
-  auto k8 = torch::empty(packed_k.sizes(), int8_options);
-  auto v8 = torch::empty(
+  auto q8 = quantize_operands ? torch::empty(packed_q.sizes(), int8_options)
+                            : torch::empty({0}, int8_options);
+  auto k8 = quantize_operands ? torch::empty(packed_k.sizes(), int8_options)
+                            : torch::empty({0}, int8_options);
+  auto v8 = quantize_operands ? torch::empty(
       {query.size(0), query.size(1), head_dim, padded_key_tokens},
-      query.options().dtype(at::ScalarType::Float8_e4m3fn));
-  auto q_scale = torch::empty(
-      {query.size(0), query.size(1), video_blocks}, fp32_options);
-  auto k_scale = torch::empty(
-      {query.size(0), query.size(1), physical_stages}, fp32_options);
-  auto v_scale = torch::empty(
-      {query.size(0), query.size(1), head_dim}, fp32_options);
+      query.options().dtype(at::ScalarType::Float8_e4m3fn))
+      : torch::empty({0}, query.options().dtype(at::ScalarType::Float8_e4m3fn));
+  auto q_scale = quantize_operands ? torch::empty(
+      {query.size(0), query.size(1), video_blocks}, fp32_options)
+      : torch::empty({0}, fp32_options);
+  auto k_scale = quantize_operands ? torch::empty(
+      {query.size(0), query.size(1), physical_stages}, fp32_options)
+      : torch::empty({0}, fp32_options);
+  auto v_scale = quantize_operands ? torch::empty(
+      {query.size(0), query.size(1), head_dim}, fp32_options)
+      : torch::empty({0}, fp32_options);
   auto k_mean = smooth_k
       ? torch::empty({query.size(0), query.size(1), head_dim}, fp16_options)
       : torch::empty({0}, fp16_options);
@@ -1762,9 +1783,9 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
             {query.size(0), query.size(1), physical_stages, head_dim},
             fp32_options)
       : torch::empty({0}, fp32_options);
-  auto v_stage_amax = torch::empty(
+  auto v_stage_amax = quantize_operands ? torch::empty(
       {query.size(0), query.size(1), physical_stages, head_dim},
-      fp32_options);
+      fp32_options) : torch::empty({0}, fp32_options);
 
   const cudaStream_t stream =
       at::cuda::getCurrentCUDAStream(query.get_device());
@@ -1772,9 +1793,11 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
       static_cast<uint32_t>(physical_stages),
       static_cast<uint32_t>(query.size(1)),
       static_cast<uint32_t>(query.size(0)));
-  const auto launch = [&](auto head_dim_tag, auto query_block_tag, auto* input_tag) {
+  const auto launch = [&](auto head_dim_tag, auto query_block_tag, auto* input_tag,
+                          auto quantize_tag) {
     constexpr int32_t HeadDim = decltype(head_dim_tag)::value;
     constexpr int32_t QueryBlock = decltype(query_block_tag)::value;
+    constexpr bool Quantize = decltype(quantize_tag)::value;
     using InputT = std::remove_pointer_t<decltype(input_tag)>;
     const auto launch_qk = [&](auto smooth_tag, auto maxpool_tag) {
       constexpr bool SmoothK = decltype(smooth_tag)::value;
@@ -1786,7 +1809,7 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
           static_cast<uint32_t>(query.size(1)),
           static_cast<uint32_t>(query.size(0)));
       prepare_h3_sm89_qk_single_load_kernel<
-          InputT, HeadDim, QueryBlock, SmoothK, HasMaxPool><<<
+          InputT, HeadDim, QueryBlock, SmoothK, HasMaxPool, Quantize><<<
           fused_qk_grid, HeadDim, 0, stream>>>(
           reinterpret_cast<const InputT*>(query.data_ptr()),
           reinterpret_cast<const InputT*>(key.data_ptr()),
@@ -1849,7 +1872,7 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
     }
     C10_CUDA_KERNEL_LAUNCH_CHECK();
 
-    prepare_h3_sm89_v_single_load_kernel<InputT, HeadDim><<<
+    prepare_h3_sm89_v_single_load_kernel<InputT, HeadDim, Quantize><<<
         v_grid, HeadDim, 0, stream>>>(
         reinterpret_cast<const InputT*>(value.data_ptr()),
         video_token_indices.data_ptr<int64_t>(),
@@ -1883,11 +1906,17 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
   };
   const auto dispatch_query_block = [&](auto head_dim_tag, auto* input_tag) {
     if (query_block_size == 64) {
-      launch(
-          head_dim_tag, std::integral_constant<int32_t, 64>{}, input_tag);
+      if (quantize_operands) {
+        launch(head_dim_tag, std::integral_constant<int32_t, 64>{},
+               input_tag, std::true_type{});
+      } else {
+        launch(head_dim_tag, std::integral_constant<int32_t, 64>{},
+               input_tag, std::false_type{});
+      }
     } else {
       launch(
-          head_dim_tag, std::integral_constant<int32_t, 128>{}, input_tag);
+          head_dim_tag, std::integral_constant<int32_t, 128>{}, input_tag,
+          std::true_type{});
     }
   };
   const auto dispatch_input = [&](auto* input_tag) {
@@ -1905,29 +1934,31 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
     dispatch_input(static_cast<nv_bfloat16*>(nullptr));
   }
 
-  constexpr int32_t stage_stripes = 4;
-  const int32_t channel_tiles = static_cast<int32_t>(head_dim / 32);
-  const dim3 v_quant_grid(
-      channel_tiles * stage_stripes,
-      static_cast<uint32_t>(value.size(1)),
-      static_cast<uint32_t>(value.size(0)));
-  const auto launch_v_quant = [&](auto head_dim_tag) {
-    constexpr int32_t HeadDim = decltype(head_dim_tag)::value;
-    prepare_h3_sm89_v_from_partials_kernel<HeadDim><<<
-        v_quant_grid, 256, 0, stream>>>(
-        reinterpret_cast<const half*>(packed_v.data_ptr<at::Half>()),
-        v_stage_amax.data_ptr<float>(),
-        reinterpret_cast<__nv_fp8_e4m3*>(v8.data_ptr()),
-        v_scale.data_ptr<float>(),
-        value.size(1), physical_stages, key_physical_tokens,
-        padded_key_tokens);
-  };
-  if (head_dim == 64) {
-    launch_v_quant(std::integral_constant<int32_t, 64>{});
-  } else {
-    launch_v_quant(std::integral_constant<int32_t, 128>{});
+  if (quantize_operands) {
+    constexpr int32_t stage_stripes = 4;
+    const int32_t channel_tiles = static_cast<int32_t>(head_dim / 32);
+    const dim3 v_quant_grid(
+        channel_tiles * stage_stripes,
+        static_cast<uint32_t>(value.size(1)),
+        static_cast<uint32_t>(value.size(0)));
+    const auto launch_v_quant = [&](auto head_dim_tag) {
+      constexpr int32_t HeadDim = decltype(head_dim_tag)::value;
+      prepare_h3_sm89_v_from_partials_kernel<HeadDim><<<
+          v_quant_grid, 256, 0, stream>>>(
+          reinterpret_cast<const half*>(packed_v.data_ptr<at::Half>()),
+          v_stage_amax.data_ptr<float>(),
+          reinterpret_cast<__nv_fp8_e4m3*>(v8.data_ptr()),
+          v_scale.data_ptr<float>(),
+          value.size(1), physical_stages, key_physical_tokens,
+          padded_key_tokens);
+    };
+    if (head_dim == 64) {
+      launch_v_quant(std::integral_constant<int32_t, 64>{});
+    } else {
+      launch_v_quant(std::integral_constant<int32_t, 128>{});
+    }
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
   }
-  C10_CUDA_KERNEL_LAUNCH_CHECK();
 
   return {
       q_pool, k_pool, packed_q, packed_k, packed_v, q8, k8, v8,

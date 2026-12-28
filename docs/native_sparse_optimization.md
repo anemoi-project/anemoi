@@ -43,3 +43,16 @@ installed packages and compiled artifacts belong to the independent workspace.
 SM90, SM100 and SM120 are separate targets. A result on one is not validation
 of either of the others. No complete H3 generation is admitted by a CPU test
 or a small attention microbenchmark alone.
+
+## FP16-only fused preparation
+
+`ANEMOI_FP16_PREPARATION=native` selects the Q64-only preparation specialization
+on the SM89/SM90 executor. It keeps the original input narrowing, spatial gather,
+Mean/Max descriptor loops and packed FP16 operands. Quantized Q/K/V, scales,
+amax buffers and unused smooth-K work are omitted. Empty tensor placeholders
+preserve the historical return contract. The default `legacy` mode remains
+available for E0c/E2 ablations; unsupported precision combinations fail explicitly.
+
+`benchmarks/benchmark_fp16_preparation.py` checks bitwise descriptor/packing,
+DraftMap and global route equivalence before reporting preparation-only timing.
+Full attention and generation timing are separate gates, not implied by this test.

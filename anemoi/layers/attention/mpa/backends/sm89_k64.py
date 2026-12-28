@@ -434,6 +434,7 @@ def prepare_h3_sm89_int8_operands(
     query_block_size: int,
     smooth_k: bool = False,
     has_maxpool: bool = False,
+    quantize_operands: bool = True,
 ) -> tuple[torch.Tensor, ...]:
     """Prepare SM89 Q64/Q128 INT8 operands from one raw Q/K traversal."""
 
@@ -441,9 +442,11 @@ def prepare_h3_sm89_int8_operands(
         raise TypeError("smooth_k must be bool")
     if type(has_maxpool) is not bool:
         raise TypeError("has_maxpool must be bool")
+    if type(quantize_operands) is not bool:
+        raise TypeError("quantize_operands must be bool")
     if query_block_size not in (_BLOCK, 2 * _BLOCK):
         raise ValueError("query_block_size must be 64 or 128")
-    return _load_k64_ops().prepare_h3_int8(
+    arguments = (
         query_bhtd,
         key_bhtd,
         value_bhtd,
@@ -455,6 +458,9 @@ def prepare_h3_sm89_int8_operands(
         smooth_k,
         has_maxpool,
     )
+    if quantize_operands:
+        return _load_k64_ops().prepare_h3_int8(*arguments)
+    return _load_k64_ops().prepare_h3_int8(*arguments, False)
 
 
 def sm89_h3_draft_probability(

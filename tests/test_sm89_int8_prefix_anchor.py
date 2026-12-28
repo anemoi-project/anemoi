@@ -174,6 +174,24 @@ class SM89Int8PrefixBackendTests(unittest.TestCase):
             (query, key, value, route, counts, valid, 1.0 / math.sqrt(128), 1),
         )
 
+    def test_fp16_preparation_disables_quantized_operands_explicitly(self) -> None:
+        from anemoi.layers.attention.mpa.backends import sm89_k64
+
+        operation = Mock(return_value=tuple(range(14)))
+        query = torch.empty((1, 2, 192, 128), dtype=torch.float16)
+        indices = torch.arange(128, dtype=torch.int64)
+        valid = torch.ones(128, dtype=torch.bool)
+        counts = torch.full((2,), 64, dtype=torch.int32)
+        with patch.object(sm89_k64, "_load_k64_ops", return_value=SimpleNamespace(prepare_h3_int8=operation)):
+            result = sm89_k64.prepare_h3_sm89_int8_operands(
+                query, query, query, indices, valid, counts,
+                prefix_tokens=64, query_block_size=64, has_maxpool=True,
+                quantize_operands=False,
+            )
+        self.assertEqual(result, tuple(range(14)))
+        self.assertIs(operation.call_args.args[-1], False)
+        self.assertEqual(len(operation.call_args.args), 11)
+
     def test_route_wrapper_forwards_fixed_budget_anchors(self) -> None:
         from anemoi.layers.attention.mpa.backends import sm89_k64
 

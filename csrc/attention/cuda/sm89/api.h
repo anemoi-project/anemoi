@@ -280,7 +280,8 @@ H3SM89Int8Prepared prepare_h3_sm89_int8_operands(
     int64_t prefix_tokens,
     int64_t query_block_size,
     bool smooth_k,
-    bool has_maxpool);
+    bool has_maxpool,
+    bool quantize_operands);
 
 // One-pass inverse-raster scatter, prefix append, BHSD->BSHD transform, and
 // FP16-video conversion to the original H3 input/output dtype.

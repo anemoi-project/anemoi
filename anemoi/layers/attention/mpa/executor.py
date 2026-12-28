@@ -689,6 +689,16 @@ def sm89_ragged_h3_attention(
     prefix_kv_int8 = prefix_tokens == 0 or resolved_prefix_kv == "int8"
     prefix_query_int8 = prefix_tokens > 0 and resolved_prefix_query == "int8"
 
+    preparation_mode = os.environ.get("ANEMOI_FP16_PREPARATION", "legacy")
+    if preparation_mode not in ("legacy", "native"):
+        raise ValueError("ANEMOI_FP16_PREPARATION must be legacy or native")
+    quantize_operands = preparation_mode == "legacy"
+    if not quantize_operands and (
+        ratios[0] != 0.0 or prefix_query_int8
+        or (prefix_tokens > 0 and prefix_kv_int8) or query_block_size != 64
+    ):
+        raise ValueError("native FP16 preparation requires pure FP16 Q64 including Prefix")
+
     frames, height, width = video_shape
     current_stream = torch.cuda.current_stream(q_bshd.device)
     prefix_stream = _sm89_prefix_stream(q_bshd.device)
@@ -738,6 +748,7 @@ def sm89_ragged_h3_attention(
         query_block_size=query_block_size,
         smooth_k=smooth_k,
         has_maxpool=maxpool_weight != 0.0,
+        quantize_operands=quantize_operands,
     )
     _warmup_sync("single-load QKV/INT8 preparation", q_bshd.device)
     batch, heads, _, _ = q_packed.shape
