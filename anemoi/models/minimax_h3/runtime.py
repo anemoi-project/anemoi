@@ -16,8 +16,8 @@ import torch
 def delivery_contract(num_frames: int) -> tuple[int, float]:
     if not isinstance(num_frames, int) or isinstance(num_frames, bool):
         raise TypeError("num_frames must be an integer")
-    if not 120 <= num_frames <= 360 or (num_frames - 5) % 17:
-        raise ValueError("num_frames must be in [120, 360] and satisfy 17n + 5")
+    if not 120 <= num_frames <= 362 or (num_frames - 5) % 17:
+        raise ValueError("num_frames must be in [120, 362] and satisfy 17n + 5")
     delivered_frames = num_frames - 4
     return delivered_frames, delivered_frames / 24.0
 

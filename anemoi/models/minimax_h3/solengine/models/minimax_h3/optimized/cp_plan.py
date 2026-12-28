@@ -100,4 +100,5 @@ def assert_no_attention_mask(transformer) -> None:
             )
         return original(*args, **kwargs)
 
+    guarded.__wrapped__ = original  # Preserve H3 forward signature for Diffusers layout-field dispatch.
     transformer.forward = guarded

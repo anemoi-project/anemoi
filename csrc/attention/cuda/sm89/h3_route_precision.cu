@@ -3,7 +3,7 @@
 #define MPA_ROUTE_PRECISION_FUNCTION sm89_h3_route_precision
 #define MPA_MATERIALIZE_ROUTE_FUNCTION sm89_h3_materialize_route
 #define MPA_ROUTE_DEVICE_OK(properties) \
-  ((properties)->major == 8 && (properties)->minor == 9)
+  (((properties)->major == 8 && (properties)->minor == 9) || ((properties)->major == 9 && (properties)->minor == 0))
 #define MPA_ROUTE_DEVICE_LABEL "SM89"
 // RTX 4090 tuning is kept independent from the SM120 instantiation even
 // though both use the same stable-sort and compact-anchor algorithm.

@@ -1034,7 +1034,7 @@ std::tuple<torch::Tensor, torch::Tensor> three_phase_forward(
     torch::Tensor k_global_scale, torch::Tensor v_global_scale,
     int64_t fp16_prefix_blocks, double softmax_scale, bool active_fp16) {
   static_assert(QueryBlock == 64 || QueryBlock == 128);
-  for (const auto& item : {
+  for (const auto& item : std::initializer_list<std::pair<const torch::Tensor*, const char*>>{
            std::pair<const torch::Tensor*, const char*>(&q4, "q4"),
            {&q4_scale, "q4_scale"}, {&k4, "k4"},
            {&k4_scale, "k4_scale"}, {&v4, "v4"},

@@ -1,0 +1,807 @@
+{
+  "upstream_commit": "97a1c8b14f26f387214c8cfb8fc7e890390b93b4",
+  "historical_runtime_git_commit": null,
+  "historical_runtime": "/data/zhouxiaoling/h3_experiments/future_experiments/h3_1344x768_362_20261219/ours_lr025/runtime/anemoi_source",
+  "archive_sha256": "7f28861cfc5900fcff0ce00167e2a49df6f0e28ab5694fd0bd956e9681c86499",
+  "files": {
+    ".gitattributes": {
+      "sha256": "ac218d2c91592a3e3eac3c0bf920f09b9b9f21cb2cdb27ebf4b0a959f998d2cb",
+      "bytes": 71
+    },
+    ".gitignore": {
+      "sha256": "a77c339bb831d9aff12530d17da729ad9a51e172c1bd563728ba9252e07a4226",
+      "bytes": 329
+    },
+    "LICENSE": {
+      "sha256": "5c1193672ec9d8d0099251f0f8c22add8643878c73992686d15411bcd6921434",
+      "bytes": 11357
+    },
+    "README.md": {
+      "sha256": "b5000de4fb5ef6f5ac53e47a28391a73facbf239e9eb62ab68a6d17be522c7b5",
+      "bytes": 10122
+    },
+    "anemoi/__init__.py": {
+      "sha256": "72492f9b4aeb831d58561ddd3501e41d9c83d134d282d379c04882c7a50e9e82",
+      "bytes": 450
+    },
+    "anemoi/cli/__init__.py": {
+      "sha256": "6f95cd449b181f1fa559212721f1390d627973fba5aca23de2de95120647a985",
+      "bytes": 41
+    },
+    "anemoi/cli/main.py": {
+      "sha256": "abfcfa805ee9ae081b9b1222da4efd48dc99bb59bc835fc60e4c1cd8ebc88111",
+      "bytes": 7316
+    },
+    "anemoi/config/__init__.py": {
+      "sha256": "352dec496560c621a91c5444b22d73803a865874806bc9a39c9c8be4809325e0",
+      "bytes": 121
+    },
+    "anemoi/config/engine.py": {
+      "sha256": "53bb7c0bf83370baf5ab03208bd494a1e8de666d57794490731b24f41ecbbb33",
+      "bytes": 683
+    },
+    "anemoi/engine/__init__.py": {
+      "sha256": "1568ed67568d13e72782252b16c9a024d6608ce47c4435c52181537b35d654d4",
+      "bytes": 72
+    },
+    "anemoi/engine/core.py": {
+      "sha256": "5aa95123686a8b360f0512b622003d443a6d9abd3d27904ecfd74ee4bb2b00f2",
+      "bytes": 1698
+    },
+    "anemoi/layers/__init__.py": {
+      "sha256": "256944934fc784f2137620ccbf00c0434712f6630f5bfb3a51b70c440e493f1c",
+      "bytes": 51
+    },
+    "anemoi/layers/attention/__init__.py": {
+      "sha256": "6d96acd3df0228f7a258a3a7e18ce01974ebeb69dab644f65080824e517821d3",
+      "bytes": 262
+    },
+    "anemoi/layers/attention/api.py": {
+      "sha256": "e489c139cddc0b749b920c9826800b067480864b97c8a9341f8529fecafaaa5a",
+      "bytes": 7473
+    },
+    "anemoi/layers/attention/mpa/__init__.py": {
+      "sha256": "72d171b0f67baed27dc2b57028f546382b2d3b1327c45ce57bea43f18387a687",
+      "bytes": 177
+    },
+    "anemoi/layers/attention/mpa/_cuda_attention.cpython-312-x86_64-linux-gnu.so": {
+      "sha256": "8ae222963a1ac0c4a8277b142bc0cc9c2fdd0f479771c8158ffa8ce842fc95a2",
+      "bytes": 10829704
+    },
+    "anemoi/layers/attention/mpa/_cuda_sm120_q64.cpython-312-x86_64-linux-gnu.so": {
+      "sha256": "26b14849e7b41e37e54c5b5a70f3425f3d937e978f38727fd318a7916303b119",
+      "bytes": 20780968
+    },
+    "anemoi/layers/attention/mpa/_private_h3_layout.py": {
+      "sha256": "0d5d3df5060cd4fa5b638104af958da8326e3fa40db7add827aeb97c86c84f3d",
+      "bytes": 2186
+    },
+    "anemoi/layers/attention/mpa/backends/__init__.py": {
+      "sha256": "c3fe4d6ce2d41c4ddfe4c5602d2be86d2a3edbc873297dc5d2138609f73c76c5",
+      "bytes": 71
+    },
+    "anemoi/layers/attention/mpa/backends/sm120_q128.py": {
+      "sha256": "e3a97e6660d88ed03ebf3951144ae84b8fc9a327f148350dfa3736c0d454730c",
+      "bytes": 7748
+    },
+    "anemoi/layers/attention/mpa/backends/sm120_q64.py": {
+      "sha256": "87640c96a116384985eddc5f9c1904a56f9afcf344cea2010713fbf2c5a1b5fa",
+      "bytes": 13290
+    },
+    "anemoi/layers/attention/mpa/backends/sm89_k64.py": {
+      "sha256": "5968b3711c4bcde2c0594e1f5a264cf382b6e09961317afe52e5e0d78bc43b19",
+      "bytes": 18925
+    },
+    "anemoi/layers/attention/mpa/build_identity.py": {
+      "sha256": "97001a9ac536f846bf7ecfcb70439828d152df4e40303ce198b2dbb32a0ff44b",
+      "bytes": 2348
+    },
+    "anemoi/layers/attention/mpa/executor.py": {
+      "sha256": "bae04ec7e084531a756ffdf1480bd56cb59f668eef150ac227e03b07123f5459",
+      "bytes": 45608
+    },
+    "anemoi/layers/attention/mpa/layout.py": {
+      "sha256": "bec89368fef189df1ee51ab1f1de82923d4bf20bcd82e4fd279e848416a4e676",
+      "bytes": 4467
+    },
+    "anemoi/layers/attention/mpa/ragged_2d.py": {
+      "sha256": "02720c652cab59538d1667436e1ad6495d5029f03f2a9200810df4863fb34a33",
+      "bytes": 19652
+    },
+    "anemoi/layers/attention/mpa/routing.py": {
+      "sha256": "8b193ae12537c516bbc09d9f4660dbd3c1d83dd95c5a78850024e4e63acb73f5",
+      "bytes": 8566
+    },
+    "anemoi/layers/precision/__init__.py": {
+      "sha256": "86bc6b0aa39f85f6e5487a2606f658143e7cc6e5f4875ded9a312546d2b6ba80",
+      "bytes": 65
+    },
+    "anemoi/model_runner/__init__.py": {
+      "sha256": "a3355548be4e3520d40e82e17e0ebd89c4d025cb661a607fe563b500b915492a",
+      "bytes": 50
+    },
+    "anemoi/models/__init__.py": {
+      "sha256": "db8ba07cc2beac828d7257e7e8e5418b0597e277cb34aaacde36d06e72fd60d1",
+      "bytes": 233
+    },
+    "anemoi/models/adapters/__init__.py": {
+      "sha256": "f5d2a2a14158833725dc77c8c8ad937737faf08dcb05e9050d9cb5ef43c31e88",
+      "bytes": 1145
+    },
+    "anemoi/models/adapters/base.py": {
+      "sha256": "26b0be1b66a63f6132f835bca6576fb3aa1b5157394b9edcde2922af2ba89e8e",
+      "bytes": 2110
+    },
+    "anemoi/models/adapters/diffusers.py": {
+      "sha256": "12299c0e15315896de65d6ef1dbf35515cfd776d55fcae1f76f40f86d373c00d",
+      "bytes": 4015
+    },
+    "anemoi/models/adapters/families.py": {
+      "sha256": "2ff6fc7c04e4f2b4d215b5f642f33a7dfbf7767a10c0de59f8d4aa64d544cc49",
+      "bytes": 3065
+    },
+    "anemoi/models/catalog.py": {
+      "sha256": "2187ffa9caf6792ae1c122db1eccd37b057589aa719e26dd9be62c216cbe4338",
+      "bytes": 13823
+    },
+    "anemoi/models/minimax_h3/README.md": {
+      "sha256": "caeeb318e66becf3f95c04f9af77a591d45599e573b63f9e70a61541a15179b5",
+      "bytes": 1755
+    },
+    "anemoi/models/minimax_h3/REPRODUCTION.md": {
+      "sha256": "f5f3ad23dab4fd05ab3e69c272e91a09e189af59cf6cca34dd3d91a18a2a076d",
+      "bytes": 10707
+    },
+    "anemoi/models/minimax_h3/__init__.py": {
+      "sha256": "48516e8f363a28e052c0ec184d43aefaf1d784ec22d33f36ed8699a4db9c7fd0",
+      "bytes": 500
+    },
+    "anemoi/models/minimax_h3/assets/official-example-1.pt": {
+      "sha256": "729514f5a3d74c8a61302ca39ace2d4db7fa065063bdf2b07cd003493f9bfd0c",
+      "bytes": 5505229
+    },
+    "anemoi/models/minimax_h3/configs/nvfp4_tensor_scales_sm120.json": {
+      "sha256": "ef5413c53e459b8210c8fe3054a5462310f050ebc8a63e5d20a397a90627d455",
+      "bytes": 5417
+    },
+    "anemoi/models/minimax_h3/mpa_attention.py": {
+      "sha256": "0e072e80bccbc5cc8e0ff2a38702e49683ad669c88a2533e2016bc4af1538cc0",
+      "bytes": 26646
+    },
+    "anemoi/models/minimax_h3/native_k64_attention.py": {
+      "sha256": "88b6b58c6c5050605042895047a8e756f8900a9cc9f9726a16df8b452d1d6399",
+      "bytes": 159
+    },
+    "anemoi/models/minimax_h3/resources.py": {
+      "sha256": "1664cb148c578ebc40ef2116f2be5e76ae696a04b355f0b2da6ab88143d7748f",
+      "bytes": 6308
+    },
+    "anemoi/models/minimax_h3/runner.py": {
+      "sha256": "f4bd8fecc811fa6670a12cde17aff171cf9809364d19fcc81af64c2b16857c4b",
+      "bytes": 52514
+    },
+    "anemoi/models/minimax_h3/runtime.py": {
+      "sha256": "0f93b761d46f9427c7e5b95ae2d2a17e40b4ab55d8f63c861e58ec76d0e54ffe",
+      "bytes": 12667
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/gb10_fp8/adaln.py": {
+      "sha256": "126888a2901aa198ea26f94f1c001bb84f28b77672310397a1831d6a2d401233",
+      "bytes": 4665
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/gb10_fp8/build.py": {
+      "sha256": "f464170b159818ebeed20f31086a43c11c6884af1c094aa3b2a472bf0ea7dca9",
+      "bytes": 7381
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/gb10_fp8/fp8_linear.py": {
+      "sha256": "947cb722d67e31774793a3285db239f06b94cdebf02ae830eef334c652604ce1",
+      "bytes": 3408
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/gb10_fp8/fusion_install.py": {
+      "sha256": "f801299106672700297c0dda492edced2c0019d2bfc0d3ca7acd96586815bd9e",
+      "bytes": 9258
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/gb10_fp8/fusions.py": {
+      "sha256": "3c85e0e2c424daf1ae842d7f7de3c24c1f9dcd8130f260c2f08888323fd078bc",
+      "bytes": 13459
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/gb10_fp8/relayout.py": {
+      "sha256": "b4bc79aed5fca6dff234fe77d811cab39903799db96a5c719eadce895d473d2f",
+      "bytes": 8756
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/cache_line.py": {
+      "sha256": "c8a49c982ba76fd927bd5e0fbd822d8faee09becee0c6e1eb22623ef6ec2c0d9",
+      "bytes": 12094
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/cp_plan.py": {
+      "sha256": "66c4b36b2693ee5f8055e6871b83397cdd049232c9c5e5d6f5eb54aa886aeed2",
+      "bytes": 6075
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/cp_plan.py.anemoi_backup": {
+      "sha256": "7ce68a1daf3101880addae35da5da7d92f7217a3c5a86f73e4f91551eed274c8",
+      "bytes": 5970
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/cp_plan.py.before_signature_fix": {
+      "sha256": "7ce68a1daf3101880addae35da5da7d92f7217a3c5a86f73e4f91551eed274c8",
+      "bytes": 5970
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/fusions.py": {
+      "sha256": "e25c404d8634865f1ca46b54545497a63cbf19557d90a9703a760c6e67b5ec64",
+      "bytes": 13705
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/relayout.py": {
+      "sha256": "8c2e8bafb067d779dd7568c3176e309ce00dfda50ec4f020fb1a40b8348580b9",
+      "bytes": 8251
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/sol_attn_h3.py": {
+      "sha256": "cdc4a25472f023afcf8d0f440b57e39dbd47ad4b0df347871334203f865b309c",
+      "bytes": 20879
+    },
+    "anemoi/models/minimax_h3/solengine/models/minimax_h3/optimized/ulysses_custom.py": {
+      "sha256": "8af844b9b80dcebcf0dea80b0c52f9e71123fc1771da7b925c37e833617ecf0e",
+      "bytes": 14738
+    },
+    "anemoi/models/minimax_h3/solengine/techniques/sparse_backends/sol_attn/__init__.py": {
+      "sha256": "bafca579ef41a14479248d3b8880a37aacea22df9f2e7b7ff7138029d3cb90f1",
+      "bytes": 73
+    },
+    "anemoi/models/minimax_h3/solengine/techniques/sparse_backends/sol_attn/interface.py": {
+      "sha256": "b2a0fef732ff026fd2e4b57776e1b8e2f089fc22d86325459bf094fd18653849",
+      "bytes": 2984
+    },
+    "anemoi/models/minimax_h3/solengine/techniques/sparse_backends/sol_attn/preprocess.py": {
+      "sha256": "7881ad541233e97315010fda093991eddacc33f3ffd80c7c2e996ac2c8990a80",
+      "bytes": 11590
+    },
+    "anemoi/models/minimax_h3/solengine/techniques/sparse_backends/sol_attn/triton_ref/__init__.py": {
+      "sha256": "7053365a47158cf36d0a244451b017cd2ff0402bbd19005b23a53cc12d866840",
+      "bytes": 90
+    },
+    "anemoi/models/minimax_h3/solengine/techniques/sparse_backends/sol_attn/triton_ref/fwd.py": {
+      "sha256": "f6d32134ded56c125a0980fbeecb1d37a5636df68166a3cd3fab060f65e7f9a1",
+      "bytes": 14155
+    },
+    "anemoi/models/minimax_h3/solengine/techniques/sparse_backends/sol_attn/triton_ref/preprocess.py": {
+      "sha256": "c1aaa53b26ac9293f504f1d107814ed6c1924a9b671ebebfffc54ec83f743264",
+      "bytes": 10027
+    },
+    "anemoi/models/registry.py": {
+      "sha256": "c8fc3fbdc6db8d578755f4e1011c63122e3e440c62bfd7cc20de578fabaacd6e",
+      "bytes": 1674
+    },
+    "anemoi/models/specs.py": {
+      "sha256": "6ae2fc1d74714d5f412ef21b1c4d0d4aafe186fde1374b9de9aaf44af93e4f0d",
+      "bytes": 2087
+    },
+    "anemoi/pipeline/__init__.py": {
+      "sha256": "b40d6bdc49b23a9af952d2af2860ea0015446bb03be32033605bd9ccf903a20e",
+      "bytes": 53
+    },
+    "anemoi/scheduler/__init__.py": {
+      "sha256": "6ea5232ff4e3d7934941ff532fbd5c6170e5d4c9410f91283cded1a072fc798c",
+      "bytes": 72
+    },
+    "anemoi/serve/__init__.py": {
+      "sha256": "b994631fe1dc06b3edb902bf4fa5c09de821c44f80d3812091f69a18ff99c2d1",
+      "bytes": 40
+    },
+    "anemoi/types.py": {
+      "sha256": "3b322d4a0a8a37ea8a6699786f27d2bf8fa9e5fd7ba98d44ac1edf8542a3837e",
+      "bytes": 2028
+    },
+    "anemoi/worker/__init__.py": {
+      "sha256": "3f6fa84f905ce200fe319ffbc73493c3e28bec8c3cfaa59c1b95b11798eb952f",
+      "bytes": 58
+    },
+    "asserts/visualization/difference-highlights/01_极简产品广告.png": {
+      "sha256": "c2823f7d1c951036c82f51ffc89ef124d42d59af0b3f021e9159d32b504c5745",
+      "bytes": 1662384
+    },
+    "asserts/visualization/difference-highlights/03_3D动画短片.png": {
+      "sha256": "e1f2ca0e27fc1bb2aea81f4853713245c375fdad23d05c56809da9cd77ccd797",
+      "bytes": 4076961
+    },
+    "asserts/visualization/difference-highlights/05_自然纪录片.png": {
+      "sha256": "1612755cf9872891fc337fa6581ee327fc11abbaecea1dfb25c46624e633742c",
+      "bytes": 6488328
+    },
+    "asserts/visualization/difference-highlights/09_微距昆虫.png": {
+      "sha256": "6c4f474b1e7d41c93655772d7e723477992daf42fdbe8e76eb60a06c3f79d082",
+      "bytes": 5019928
+    },
+    "asserts/visualization/difference-highlights/15_鹰击长空.png": {
+      "sha256": "e039dbee41db8bf835278ed8d0c538872a3f7c5c84add001e48a84fd8e4ecb85",
+      "bytes": 6775308
+    },
+    "asserts/visualization/difference-highlights/18_茶道.png": {
+      "sha256": "003da38a1c3db8754dd5140e78746f419a34160c7271301ed88221d63b7870c3",
+      "bytes": 4826197
+    },
+    "asserts/visualization/difference-highlights/30_城市延时.png": {
+      "sha256": "4a4c8407d853559fa5aea97d3faa599bc7d8783746e5c3e704b61d3fed17a3a8",
+      "bytes": 5283568
+    },
+    "asserts/visualization/difference-highlights/37_陶轮.png": {
+      "sha256": "3a61799e0afdc05dce215a90b4dc95ffd2e91cc012522ac830d9560bdabb2769",
+      "bytes": 4106424
+    },
+    "benchmarks/README.md": {
+      "sha256": "61f22068e521bc4e32b8497440609f983f87eca6d0ebafd2988333193f7cc12e",
+      "bytes": 872
+    },
+    "csrc/README.md": {
+      "sha256": "8c76f2a462455e20664d4603b3d83f7d5803b46bd415ec2093f19cb1d9de0f35",
+      "bytes": 272
+    },
+    "csrc/attention/cuda/common/execution_device.cuh": {
+      "sha256": "d08de33914ddfac4e3446bc0d590a034efc5510aff80686354f63192db651d1d",
+      "bytes": 360
+    },
+    "csrc/attention/cuda/common/packed_raster_layout.cuh": {
+      "sha256": "dc7d13e535736bd0db9337a6476194cfbbdf2346527262bf3eb3aa15697f2aec",
+      "bytes": 6913
+    },
+    "csrc/attention/cuda/sm120/api.h": {
+      "sha256": "f692f25c589841f95920931ff64bbbc7c5077cc9dcc5e9ad150a09788aa94d5b",
+      "bytes": 9893
+    },
+    "csrc/attention/cuda/sm120/bindings.cpp": {
+      "sha256": "3e43a315562626da15af9832d489b5777f8edd9d1264c10820e96ee83a12a575",
+      "bytes": 11442
+    },
+    "csrc/attention/cuda/sm120/h3_draft_probability.cu": {
+      "sha256": "dedc94cb8567671620e87b40f3a69b16af780e0798cce4489a4e6f9c22862fcb",
+      "bytes": 29970
+    },
+    "csrc/attention/cuda/sm120/h3_route_precision.cu": {
+      "sha256": "e5333d5f66bd8dc4aeb8f9674011b4fb821656183fd84e8ff06af858a7051384",
+      "bytes": 23142
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_fp16.cu": {
+      "sha256": "0c8f1cae7db302a974b668afc0a99007f996d4fb3d6cea2c2b0e09b241d74f14",
+      "bytes": 1094
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_int8.cu": {
+      "sha256": "9540098496ca6d34191859780a0b5284e66f13c9b4c4f63db41ad7353857c824",
+      "bytes": 1790
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_int8_dense.cu": {
+      "sha256": "c1330d427179e22375d61acdaac1a3c1f30bfb08e99c507a4028a590afcf0f10",
+      "bytes": 1196
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_mxfp8.cu": {
+      "sha256": "f0bbb9221d9a207ea209a8dccf89905bb91339b3c323f36287d8ad32244338bd",
+      "bytes": 1823
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_mxfp8_compact.cu": {
+      "sha256": "1dfd53e667d778243fd1088b56cab1366021e2b03b9c5b30b226e0784655939c",
+      "bytes": 1197
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_nv_int8_fp16.cu": {
+      "sha256": "fef26d98d7ce79fa26740bde342f8d240bbeea44d7a2c84301f39bccc77e7856",
+      "bytes": 2342
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_nv_mx_fp16.cu": {
+      "sha256": "18a7d4e5e9fdd8b032a3a8acf750f96c34012870dff84d03dbbd70d74851cd74",
+      "bytes": 2356
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q128_k64_d128_nvfp4.cu": {
+      "sha256": "f7d4337a8794c55ac71a2a22b89ab655064dc50953e94fae6a7a9196d39d6ff8",
+      "bytes": 2004
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_fp16.cu": {
+      "sha256": "dd247b9a5938807d92f9b5250bffd2ce2b512fb4f2b100af834d29d1eabeafb5",
+      "bytes": 1892
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_int8.cu": {
+      "sha256": "6bc294fc9ce1f1b64361c71dc1fce5709c91bc8c732a78e7b381db028ddee2ed",
+      "bytes": 1097
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_int8_dense.cu": {
+      "sha256": "b452b939378b1fec08deb2689e03fdb916dc6c6e79cff24a8c97dd90f7b8007a",
+      "bytes": 1190
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_int8_fp16.cu": {
+      "sha256": "f8e33af2c4c650db23070b67a25d74217e785e4350c7adb8390fefb90d249881",
+      "bytes": 1146
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_mxfp8.cu": {
+      "sha256": "350d398a9c201348b2bab253dbd8841cfd6181f61d56fff04a920a1bc06ed43b",
+      "bytes": 2607
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_nv_int8_fp16.cu": {
+      "sha256": "fe63fc4be9a5ca0fdb97fec93ca5cebeb62aa6adcea690ca8c4f5ef93d01b7dc",
+      "bytes": 2334
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_nv_mx_fp16.cu": {
+      "sha256": "a59fc6fda62bbe12657c1042780ede4159c172c8bd3a1937eeb944a4bcd82347",
+      "bytes": 2348
+    },
+    "csrc/attention/cuda/sm120/instantiations/inst_q64_k64_d128_nvfp4.cu": {
+      "sha256": "cadf9e02ec5dc118937f8b5980a45d425a85d9818a8803f355b7a65935c1505d",
+      "bytes": 2001
+    },
+    "csrc/attention/cuda/sm120/primitives/cp_async.cuh": {
+      "sha256": "a8123e4889cd09ab615566cff11cb8d213e3c9b3e8577bff95c74ef329782390",
+      "bytes": 5100
+    },
+    "csrc/attention/cuda/sm120/primitives/math.cuh": {
+      "sha256": "69adc872c9848f69dec14975678ebd29ab48b23768a5a2c0208e5bf08d8f9219",
+      "bytes": 4623
+    },
+    "csrc/attention/cuda/sm120/primitives/mma.cuh": {
+      "sha256": "33fd410ef674b0c57e2b28e7dbb2ba3052dcc6187ab1fdc99610e192e8c8c169",
+      "bytes": 28096
+    },
+    "csrc/attention/cuda/sm120/primitives/numeric_conversion.cuh": {
+      "sha256": "d120bbfcedabc1b458652dbbda86bfde2077e5295cf5fb54340de62af08b7875",
+      "bytes": 4813
+    },
+    "csrc/attention/cuda/sm120/primitives/permuted_smem.cuh": {
+      "sha256": "1caa86810ff0d99964b30b9b6ceba94b96af7edf9d988e05ba643cb27f8b6a3a",
+      "bytes": 7905
+    },
+    "csrc/attention/cuda/sm120/primitives/qattn/attn_utils.cuh": {
+      "sha256": "5944e4350d18828894e0cc304315423eb2e6ab49fa92cc482a0993c1734f6b82",
+      "bytes": 37226
+    },
+    "csrc/attention/cuda/sm120/primitives/reduction_utils.cuh": {
+      "sha256": "b4291176b4a2d8c5d2af31a9875260a550f76064146d541d1d1e73d241bdbe51",
+      "bytes": 5576
+    },
+    "csrc/attention/cuda/sm120/q128_microscaling_preparation.cu": {
+      "sha256": "9d866096f20079c12899cfdc163ac2828d85efeb95b687348c49699016b88819",
+      "bytes": 54934
+    },
+    "csrc/attention/cuda/sm120/q64_attention.cuh": {
+      "sha256": "a5959186e4b0e31be940d2bd40bb9e287fb287f1319d7443aab7e263a83124f1",
+      "bytes": 56486
+    },
+    "csrc/attention/cuda/sm120/q64_attention_decl.cuh": {
+      "sha256": "ef77b6cc7f3614fea5e5bf47697d5cd9c29acb54f1ab229186e0250774eed804",
+      "bytes": 6292
+    },
+    "csrc/attention/cuda/sm120/q64_attention_host.cu": {
+      "sha256": "3d332c8bf7a5ac6efe27c471fecbb79305d4290ce89af4ace81fe85284914f48",
+      "bytes": 60700
+    },
+    "csrc/attention/cuda/sm120/q64_attention_phase_composer.inl": {
+      "sha256": "33785865ebb189bbf57addfef879acd03780db605c2c538f1abc0ae61b1fc3c7",
+      "bytes": 56722
+    },
+    "csrc/attention/cuda/sm89/api.h": {
+      "sha256": "39e96876814451f3be994a28096221ac02ecabc43ef6152dc986794c12613720",
+      "bytes": 20040
+    },
+    "csrc/attention/cuda/sm89/attention_decl.cuh": {
+      "sha256": "f6f652999dd485d7120ce46fbbc4538cba2e218da068cf0ec86832bf5120ef47",
+      "bytes": 699
+    },
+    "csrc/attention/cuda/sm89/bindings.cpp": {
+      "sha256": "bf2f688d94236ea802e312dd9846215eead86892a8e72ec84b12bf6644ed8599",
+      "bytes": 7223
+    },
+    "csrc/attention/cuda/sm89/h3_route_precision.cu": {
+      "sha256": "1c1086310cd30381ee11c1cdbf3774d16bc2dabfe86c797674aeb7055577d2f2",
+      "bytes": 870
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_k64_d128.cu": {
+      "sha256": "70b165d086fcfe4046fe24dbd12bbc6b20b9d04fb3378060f6c462387cf86b09",
+      "bytes": 1669
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_k64_d128_int8_dense.cu": {
+      "sha256": "4dbe33d50ea60bc7b372bb78b7b088f2d675e9364c687091454e6d84dd648661",
+      "bytes": 746
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_k64_d64.cu": {
+      "sha256": "5c2f586876f6a0fb59c53b28af4f6df826871186683725e5537421872e77237f",
+      "bytes": 1660
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_k64_d64_int8_dense.cu": {
+      "sha256": "1cbf4cb5369a586d411854b7f057c3a5a22e16330ad0f7788e5f8a474a7ce8ac",
+      "bytes": 749
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_q128_k64_d128.cu": {
+      "sha256": "8e0f4e4765179cc795fb48bbad0d113062b9bc5942601133a515dd1365b622a5",
+      "bytes": 994
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_q128_k64_d128_fp16.cu": {
+      "sha256": "39d33132a1b26e6747356fce43a92ee44b18832e4d29bffaa17381b30fdb95ba",
+      "bytes": 669
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_q128_k64_d128_int8.cu": {
+      "sha256": "fbdc87258711c6aadcb58679b55ad9989611fcb63f0c369cab2e9e35ce4d413d",
+      "bytes": 674
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_q128_k64_d64.cu": {
+      "sha256": "3d7bbe17f0e050a432c3a3d2011a7111e4969526d30107635f4a350d74276e8a",
+      "bytes": 1006
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_q128_k64_d64_fp16.cu": {
+      "sha256": "3961a276e7fc16af84369cf1390255865b3eb1da2856e0c4604e728c753cf028",
+      "bytes": 648
+    },
+    "csrc/attention/cuda/sm89/instantiations/inst_q128_k64_d64_int8.cu": {
+      "sha256": "39bf01eea7a451555d27bb31008b18440829685cc37fe0c3d55b111b866ec1c6",
+      "bytes": 653
+    },
+    "csrc/attention/cuda/sm89/k64_attention_decl.cuh": {
+      "sha256": "f4aa32beea85663f489655facd6d35a47581ff6bef6e93faaec36b16539c0323",
+      "bytes": 2433
+    },
+    "csrc/attention/cuda/sm89/k64_attention_host.cu": {
+      "sha256": "48a74a796c47a459bce553851d4654bd21698dde171b76e8cd4c2c195b4f2ede",
+      "bytes": 35428
+    },
+    "csrc/attention/cuda/sm89/mixed_attention.cuh": {
+      "sha256": "dc5a0415416dd35860c34af0e69128ac70b8038451890e345793d28f415cf5f0",
+      "bytes": 30467
+    },
+    "csrc/attention/cuda/sm89/mixed_attention_phase_composer.inl": {
+      "sha256": "048f1c18338deec6f103b3519351f8d8254b7a974befc9e45aff95b18187872b",
+      "bytes": 29842
+    },
+    "csrc/attention/cuda/sm89/output_assembly.cu": {
+      "sha256": "df1fc6d8ecb355fcf52fe5c96f0834aa2a33bfdf87d5e6a4addeac86ae6062fb",
+      "bytes": 33445
+    },
+    "csrc/attention/cuda/sm89/primitives/cp_async.cuh": {
+      "sha256": "340f1613069ca37f0918db8c8303a3f1705390c430894542f4447a60726eeabd",
+      "bytes": 5099
+    },
+    "csrc/attention/cuda/sm89/primitives/math.cuh": {
+      "sha256": "69adc872c9848f69dec14975678ebd29ab48b23768a5a2c0208e5bf08d8f9219",
+      "bytes": 4623
+    },
+    "csrc/attention/cuda/sm89/primitives/mma.cuh": {
+      "sha256": "00ffacf66507dd4d22652506919d8b42f29ebcb36feb47b10cba8722503b23f0",
+      "bytes": 27001
+    },
+    "csrc/attention/cuda/sm89/primitives/numeric_conversion.cuh": {
+      "sha256": "d120bbfcedabc1b458652dbbda86bfde2077e5295cf5fb54340de62af08b7875",
+      "bytes": 4813
+    },
+    "csrc/attention/cuda/sm89/primitives/permuted_smem.cuh": {
+      "sha256": "73c8bfca1742bbc7f971db79ab451df907bc59944616b1679ab446c87f7fc1a6",
+      "bytes": 7904
+    },
+    "csrc/attention/cuda/sm89/primitives/qattn/attn_utils.cuh": {
+      "sha256": "b97817274f50774090e2e49c7d18f31e2b50d71487d2836d07b6f64fda179f4a",
+      "bytes": 37225
+    },
+    "csrc/attention/cuda/sm89/primitives/reduction_utils.cuh": {
+      "sha256": "b4291176b4a2d8c5d2af31a9875260a550f76064146d541d1d1e73d241bdbe51",
+      "bytes": 5576
+    },
+    "csrc/attention/cuda/sm89/raster_preprocess.cu": {
+      "sha256": "83200335c719c0cd7b9208774ba4d7d1d98ce46796bc0f2624d9dcf4ac9cc27e",
+      "bytes": 84073
+    },
+    "csrc/attention/cuda/sm89/value_preprocess.cu": {
+      "sha256": "a17ab5a2d3ebe4f0d26694de30f769aeddbcf4c6bf4b1451eac4004d307c8ac6",
+      "bytes": 26965
+    },
+    "csrc/common/raw_bhsd_layout.h": {
+      "sha256": "f09e945838c4b22ee488581e1ba05e1ca5e001b4abaf1eb8a3df2c4168123994",
+      "bytes": 2982
+    },
+    "docs/architecture.md": {
+      "sha256": "b21445bfacefdca8d4ff80d188134fce70201857d5e8cf0d88b8f8973a5450c1",
+      "bytes": 3489
+    },
+    "docs/attention_api.md": {
+      "sha256": "4824f51baa071a22277cedd1ad4703da8d094983056d08a2a6e5b1f888a3e209",
+      "bytes": 11365
+    },
+    "docs/model_support.md": {
+      "sha256": "b45ab03bcdb976407080e4d0f5e89e86a524ad34f4cd33a68f2617bcd17eac63",
+      "bytes": 1548
+    },
+    "docs/ragged_2d_workload_partitions.md": {
+      "sha256": "85a04d2af1169d74bcfd308c067f8750c229b7846271715acb963b69f512d0ae",
+      "bytes": 91177
+    },
+    "docs/ragged_mpa.md": {
+      "sha256": "d0c3d47fc7dfda2361b88c491dcc52eb75a281856b5e5fe7151d6984e78203b1",
+      "bytes": 2571
+    },
+    "examples/README.md": {
+      "sha256": "46a9d06455aa12a77098a521d2a56da9e6dc542baf7509410c9e8000b93a4796",
+      "bytes": 1163
+    },
+    "examples/minimax-h3/fix8-density005-fp16.yaml": {
+      "sha256": "ab9c6ad210864ae0837e167fa94c680d56002b6d9585180571c346d225ab0638",
+      "bytes": 261
+    },
+    "examples/minimax-h3/fix8-sparse80-fp16.yaml": {
+      "sha256": "18b18a84c058f304f33c9c7d52d4915916ebb4308d5633cb900445c2ee14fadf",
+      "bytes": 412
+    },
+    "examples/minimax-h3/mpa-ragged2d-mixed.yaml": {
+      "sha256": "b567bfa0a53c522881fb4fa5bf733ddd68728c54b2ff744a8f35b75e6aef37db",
+      "bytes": 560
+    },
+    "examples/minimax-h3/mpa-sm120-q128-int8.yaml": {
+      "sha256": "967af67cff524fbe4628a100a3225825ff2a1d716cab61b61729f2d25f6fa19f",
+      "bytes": 141
+    },
+    "examples/minimax-h3/mpa-sm120-q128-nv60-int40.yaml": {
+      "sha256": "53cd1547993d72b0dcc0dced3c43cfeabbfab371570084af41b50e02c845d52b",
+      "bytes": 143
+    },
+    "examples/minimax-h3/mpa-sm120-q128-nv75-int25.yaml": {
+      "sha256": "680347100191f6fde4812aceaafdde80b23441bc794281192d830a6f163e6274",
+      "bytes": 143
+    },
+    "examples/minimax-h3/mpa-sm120-q64-int8.yaml": {
+      "sha256": "d7999f4f2ec5b238428cdfab37cdcd0f5113946fc7ae566fc7ef9b75a1b3b505",
+      "bytes": 239
+    },
+    "pyproject.toml": {
+      "sha256": "80fcbcc2a29486b083dcefec47cba42c01cc17ef63aeb56c986e329d0db96ed1",
+      "bytes": 1282
+    },
+    "requirements-minimax-h3.txt": {
+      "sha256": "3ce147238d9a002bb01449cfe8a8e34f56239bbb22e8c1b69f093cf22b261b6e",
+      "bytes": 332
+    },
+    "scripts/benchmark_sm120_d64.py": {
+      "sha256": "425341a32cf06d25dc4352bc9817b908622237b19ae2d9745833d010f87b6241",
+      "bytes": 8081
+    },
+    "scripts/benchmark_sm89_fused_preparation.py": {
+      "sha256": "524177178f38e5c6c329068995b9572f82febaec503ef472f22c2659915e09da",
+      "bytes": 8476
+    },
+    "scripts/benchmark_sm89_q128.py": {
+      "sha256": "4341e6d660a5f6c665f59412fcf13532380e7b9b397a61b9b89bfbbe15fe0f71",
+      "bytes": 30984
+    },
+    "scripts/benchmark_sm89_q64_phases.py": {
+      "sha256": "ff29cd56475a4c1ae9cb0db2f4f241260240c2d882f6692b37edfb5ce5324846",
+      "bytes": 8343
+    },
+    "scripts/build_attention_cuda.sh": {
+      "sha256": "a48c862829949ec1b9fe7d92afddcac5f73e6fe9093006e28aef9fc1b970ed55",
+      "bytes": 965
+    },
+    "scripts/check_sm120_q64_resources.py": {
+      "sha256": "e820ac6e293e03b0fec1cc90217f59cd950c1342f7263fcd784abc8de0067795",
+      "bytes": 8738
+    },
+    "scripts/check_sm89_q64_resources.py": {
+      "sha256": "99de0f263c4b1f930a7533e51d3ad037195d01fbe38327ab7dc3090dfeb18d28",
+      "bytes": 5637
+    },
+    "scripts/render_ragged_2d_workloads.py": {
+      "sha256": "296cb47a7b49a339491a592915ba49300c36855e7db4c60a836c0ca99479cc7b",
+      "bytes": 10867
+    },
+    "scripts/run_minimax_h3.sh": {
+      "sha256": "db959ed831499495002558a2098a7a0942da6886e39190b7269ba88aafd2ffb3",
+      "bytes": 6427
+    },
+    "scripts/run_video_diffusers_example.py": {
+      "sha256": "b8efccbadbde7f8261ff2a583f65ab484e3c02837f6d56d6da8bb328b390d8a7",
+      "bytes": 5721
+    },
+    "scripts/setup_conda_env.sh": {
+      "sha256": "74bd7beb9fd8763832487f8385dcf271687654492462b83214d0e76d2122a984",
+      "bytes": 4053
+    },
+    "setup.py": {
+      "sha256": "5488c50a1e3282dd35183fe858b616c13bdee930c46f18b6ab908f3c3ef8cd28",
+      "bytes": 7344
+    },
+    "tests/test_attention_api.py": {
+      "sha256": "c9810dba2082598fe0af9088c03d085092291719b2f7d9b1cb4bacd0c15e063c",
+      "bytes": 17697
+    },
+    "tests/test_attention_api_cuda.py": {
+      "sha256": "ebbd70a49d3acb5837b38fffa2d7e175fe3e30d030f91d01eca7be8a230c7d9c",
+      "bytes": 8501
+    },
+    "tests/test_minimax_h3_config.py": {
+      "sha256": "489b0afce8493a1cb2f62002e2338028e895e66f066524b0080d4ca1330988cd",
+      "bytes": 20330
+    },
+    "tests/test_minimax_h3_ffn_chunk.py": {
+      "sha256": "0a3590087b7ea86c5a0a238d0acefea3a423900a99155d21e5bec3b5c92e08a1",
+      "bytes": 1467
+    },
+    "tests/test_minimax_h3_mpa_phase_dispatch.py": {
+      "sha256": "cf1a20e45c33e7603096e0f5488a9f7d0219c489656a0b92053a6e8ee4a76615",
+      "bytes": 51524
+    },
+    "tests/test_minimax_h3_qknorm_memory.py": {
+      "sha256": "29a60eb24c9e730f00bea6d1b49c43a66df635d80ca36a45fac117ba86fe560c",
+      "bytes": 2135
+    },
+    "tests/test_minimax_h3_runtime.py": {
+      "sha256": "46834c90cc1c308f03b41ce93eae224e6ff4dec347b7cd69da6c4f2fbe9784e7",
+      "bytes": 5722
+    },
+    "tests/test_model_registry.py": {
+      "sha256": "397549283edfb99ccedd72c2dcf820c910431624bc2e7040e0422ca62d9851ee",
+      "bytes": 1790
+    },
+    "tests/test_mpa_ragged_2d.py": {
+      "sha256": "9249173c6196134cd5130124770ef104cbfbc46760a178e2f6a88cb89a68c625",
+      "bytes": 12729
+    },
+    "tests/test_sm120_d64_cuda.py": {
+      "sha256": "963117d1f696a442c1a5bd7583b8019af2e8182d5fc55787e9b94d7f6219f3cb",
+      "bytes": 21118
+    },
+    "tests/test_sm120_k_tail_r2_cuda.py": {
+      "sha256": "c5ca9d9a4cf00737f70c719e1f44091436f7453b506be9ef920aad7896f82a04",
+      "bytes": 4361
+    },
+    "tests/test_sm120_lifecycle_cuda.py": {
+      "sha256": "357bc6adc2420d97dfd3de063107408604493c06e5599547d3643659c2d79790",
+      "bytes": 14344
+    },
+    "tests/test_sm120_maxpool_cuda.py": {
+      "sha256": "61fe47f86da94fc4f3339eaa2f498ec4756c4c5c2c9a81d15a550753cd8a3a8c",
+      "bytes": 5109
+    },
+    "tests/test_sm120_nvfp4_probability.py": {
+      "sha256": "9726285438007508fbd1f8f4c57814c160aa737bf0c5ff3c0d6d31fe783b99f1",
+      "bytes": 4248
+    },
+    "tests/test_sm120_phase_composer.py": {
+      "sha256": "dc43de5b9330288b4b487f42ec2300dbdc43a233867f95c9cdbacb921523ee15",
+      "bytes": 14633
+    },
+    "tests/test_sm120_q128_backend.py": {
+      "sha256": "5529f654a112e901c7a3f0e002e9a8af57211f98a9a73d700b61995d968fa7c1",
+      "bytes": 4219
+    },
+    "tests/test_sm120_q64_backend.py": {
+      "sha256": "ef6412ed55181e26909097927b3f8394a8547a67eec3b193cb0102fd0fe216c9",
+      "bytes": 12397
+    },
+    "tests/test_sm120_q64_build.py": {
+      "sha256": "0a80a71b26a114eb09fbec21921c36a76c14d0c58307d77235ed6ccc1be1e38b",
+      "bytes": 34711
+    },
+    "tests/test_sm120_q64_resources.py": {
+      "sha256": "232cc79c8933323d196484715662c78ce3ce4b324916b1dac631f3592a22ce7c",
+      "bytes": 9229
+    },
+    "tests/test_sm89_fused_preparation_cuda.py": {
+      "sha256": "7c8520005c23907903fc4bde990761b6b8be86fc1a02cfd26632e6a0b1268cef",
+      "bytes": 21993
+    },
+    "tests/test_sm89_int8_prefix_anchor.py": {
+      "sha256": "7740ad2d4c3eb862595f13aa3d01be37c9e4042bb72fe672aad965fbdb56b51c",
+      "bytes": 22854
+    },
+    "tests/test_sm89_lifecycle_cuda.py": {
+      "sha256": "c969b313e46a027ecae284efba7d202d3e3d050af1a2042266ba0a6eb7c5b90a",
+      "bytes": 6638
+    },
+    "tests/test_sm89_maxpool_build.py": {
+      "sha256": "2c69a7dcbedbe0cfb23517b85a8a9612e5fa9816bb78e447ec200019ae03784b",
+      "bytes": 1750
+    },
+    "tests/test_sm89_q128_benchmark.py": {
+      "sha256": "78de5efedb31bb6c516763256bd1c29a02d0a396941463cb040916ce2f068035",
+      "bytes": 6273
+    },
+    "tests/test_sm89_q128_d64_attention.py": {
+      "sha256": "c9ba762dfd782c059d616d7cfa4f5e15280719cafc57b61882e763e19d42a84b",
+      "bytes": 16796
+    },
+    "tests/test_sm89_q64_resources.py": {
+      "sha256": "a0f500477571c439534e7826fd96d47b9bbab18d7e15aad40eff79cdb4a669e4",
+      "bytes": 2261
+    }
+  },
+  "excluded_from_checkout": [
+    "*.so",
+    "__pycache__",
+    "*.pyc",
+    "inactive cp_plan backups"
+  ],
+  "historical_binary_gpu_correctness": "not yet verified"
+}

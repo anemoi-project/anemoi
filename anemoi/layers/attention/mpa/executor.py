@@ -645,7 +645,7 @@ def sm89_ragged_h3_attention(
         or v_bshd.device != q_bshd.device
     ):
         raise ValueError("Q/K/V must be same-dtype CUDA [1,S,H,D], D in {64,128}")
-    if torch.cuda.get_device_capability(q_bshd.device) != (8, 9):
+    if torch.cuda.get_device_capability(q_bshd.device) not in ((8, 9), (9, 0)):
         raise RuntimeError("the released native path requires SM89")
     if query_block_size not in (64, 128):
         raise ValueError("query_block_size must be 64 or 128")
@@ -673,7 +673,7 @@ def sm89_ragged_h3_attention(
     ratios = (float(retained_int8_ratio), float(retained_fp16_ratio))
     if (
         any(not math.isfinite(value) or value < 0.0 for value in ratios)
-        or ratios[0] <= 0.0
+        or (ratios[0] <= 0.0 and torch.cuda.get_device_capability(q_bshd.device) != (9, 0))
         or not math.isclose(sum(ratios), 1.0, abs_tol=1.0e-6)
     ):
         raise ValueError(
@@ -1272,7 +1272,7 @@ def execute_ragged_attention(
             enable_anchors=False,
             nvfp4_scales=nvfp4_scales,
         )
-    if capability == (8, 9):
+    if capability in ((8, 9), (9, 0)):
         if query_block_size not in (64, 128) or nvfp4_ratio != 0.0:
             raise RuntimeError("SM89 supports Q64/Q128 INT8/FP16 only")
         return sm89_ragged_h3_attention(

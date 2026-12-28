@@ -576,7 +576,7 @@ torch::Tensor h3_draft_probability_impl(
   const cudaDeviceProp* properties =
       at::cuda::getDeviceProperties(q_pool.get_device());
   TORCH_CHECK(
-      properties->major == required_major && properties->minor == required_minor,
+      ((properties->major == required_major && properties->minor == required_minor) || (required_major == 8 && required_minor == 9 && properties->major == 9 && properties->minor == 0)),
       operation_name,
       " requires sm_",
       required_major,

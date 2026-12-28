@@ -580,7 +580,7 @@ quantize_permuted_v_fp8_h3_vpartials(
   const cudaDeviceProp* properties =
       at::cuda::getDeviceProperties(permuted_value.get_device());
   TORCH_CHECK(
-      properties->major == 8 && properties->minor == 9,
+      ((properties->major == 8 && properties->minor == 9) || (properties->major == 9 && properties->minor == 0)),
       "private H3 V-partial quantization requires SM89");
   auto value_fp8 = torch::empty(
       permuted_value.sizes(),
@@ -640,7 +640,7 @@ quantize_packed_v_fp8_h3_vpartials(
   const cudaDeviceProp* properties =
       at::cuda::getDeviceProperties(packed_value.get_device());
   TORCH_CHECK(
-      properties->major == 8 && properties->minor == 9,
+      ((properties->major == 8 && properties->minor == 9) || (properties->major == 9 && properties->minor == 0)),
       "private packed-H3 V-partial quantization requires SM89");
   auto value_fp8 = torch::empty(
       {kH3Batch, kH3Heads, kH3HeadDim, kH3VirtualTokens},

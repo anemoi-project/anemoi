@@ -1,0 +1,11 @@
+# 5% retained video attention blocks; 95% sparsity.
+query_block_size: 64
+maxpool_weight: 0.2
+sparsity_ratio: 0.95
+nvfp4_ratio: 0.0
+int8_ratio: 0.0
+fp16_ratio: 1.0
+prefix_kv_precision: fp16
+prefix_query_precision: fp16
+dense_first_steps: 8
+dense_first_layers: 0
