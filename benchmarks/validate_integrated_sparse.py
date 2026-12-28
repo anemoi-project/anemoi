@@ -51,6 +51,8 @@ def main():
     groups = {"E0c": ("legacy", "legacy"), "E2": ("cudnn", "legacy")}
     if capability == (9, 0):
         groups.update({"E1": ("legacy", "native"), "E3": ("cudnn", "native")})
+    elif capability == (12, 0):
+        groups["E4_prep"] = ("legacy", "legacy")
     cases = []
     for prefix in (0, 1, 64, 65, 129, 1415):
         inputs = [torch.randn(1, prefix + 1008, 2, 128, device="cuda", dtype=torch.float16) * 0.1
@@ -67,7 +69,10 @@ def main():
 
         reference_route, reference_output = None, None
         for group, (backend, preparation) in groups.items():
-            with patch.dict(os.environ, {"ANEMOI_SPARSE_BACKEND": backend, "ANEMOI_FP16_PREPARATION": preparation}), \
+            with patch.dict(os.environ, {
+                "ANEMOI_SPARSE_BACKEND": backend, "ANEMOI_FP16_PREPARATION": preparation,
+                "ANEMOI_SM120_FP16_PREPARATION": "fused_max" if group == "E4_prep" else "legacy",
+            }), \
                  patch.object(executor, router_name, side_effect=capture_route):
                 output = executor.execute_ragged_attention(
                     *inputs, prefix_tokens=prefix, video_shape=(1, 24, 42), layer=0,

@@ -84,7 +84,7 @@ Torch, the system driver, or the CUDA toolkit.
 
 | Target | FP16 small output/LSE | Dynamic graph and two streams | Full H3 |
 |---|---|---|---|
-| H200 SM90 | Six Prefix cases passed | Pending | Not run |
+| H200 SM90 | Six Prefix cases FP16 and BF16 passed | Passed | Not run |
 | RTX5090 SM120 | Six Prefix cases passed | Passed | Not run |
 | H100 SM90 | Not run | Not run | Not run |
 | B200 SM100 | BF16 only; not run | Not run | Not run |
@@ -120,3 +120,52 @@ packing/pooling bottlenecks have been profiled and optimized independently.
 checks every selected logical ID/count against E0c, then compares the restored
 original-order output with independent FP32 masked attention. This includes all
 Prefix Queries and Video Queries, not only a standalone sparse mainloop.
+
+## Profile-driven SM120 preparation optimization
+
+`ANEMOI_SM120_FP16_PREPARATION=fused_max` reuses the compiled FP16-only CUDA
+preparation traversal for spatial packing and Max descriptors, without allocating
+quantized operands. It keeps the original PyTorch FP32 Mean reduction unchanged.
+Only pure-FP16 Q64 is admitted; other settings raise. The default stays `legacy`.
+This is an SM120 peripheral optimization, not an SM100 pipeline or a new router.
+The input contract is finite valid Q/K/V; invalid physical slots are zero-filled
+by packing and excluded from Max descriptors through the existing slot mask.
+
+The discarded all-fused-Mean prototype differed by up to 0.000244140625 in pooled
+FP16 descriptors on the production synthetic shape. Although that sample's route
+did not change, it was rejected. The retained variant preserves packed operands,
+Mean/Max descriptors, DraftMap, route IDs/counts, and final legacy output bitwise.
+
+SM120 production-shape profiling identified the native mainloop regression:
+legacy sparse 76.306 ms versus cuDNN SM120 blk64 93.014 ms in separate profiled
+single calls. Both retained the same approximately 34 ms Dense Prefix kernel;
+packing was approximately 6.6 ms, with substantial additional reduction/masking
+work. Kernel names and compressed Kineto traces are preserved in the evidence.
+The pinned cuDNN API explicitly rejects `kv_splits != 1` on SM120, so unsupported
+Split-KV tuning is not attempted there.
+
+Production synthetic complete-attention measurements on an initially idle 5090
+GPU3, nine samples, FP16 std=1 inputs, original global router, 107x24x42 video
+grid, 56 heads, D128, Prefix1415:
+
+| Arm | Median CUDA-event ms | Relative to E0c | Output vs E0c |
+|---|---:|---:|---|
+| E0c | 132.3270 | 1.000x | Reference |
+| E2 cuDNN | 148.0860 | 0.894x | relative L2 0.00051315 |
+| E4_prep = E0c + fused packing/Max | 122.5872 | 1.079x | Bitwise equal |
+
+Preparation-only retained variant: 18.7372 -> 8.5216 ms. Complete-attention peak
+allocated memory was unchanged at 12,806,968,320 bytes for E0c/E4_prep; do not
+claim a peak-memory saving from shorter-lived preparation buffers.
+These are synthetic Attention E2E results, not H3 generation or quality results.
+Repeated stable-host measurements are still required for a formal speedup claim.
+
+H200 preparation-only was rerun sequentially without another own benchmark:
+28.9666 -> 15.2357 ms, while other users still occupied the GPU at 100%.
+The removed payload remains 2,378,512,416 bytes; BF16-input-to-FP16 preparation
+also preserved packed operands, descriptors and routes in the small test.
+
+Use `benchmarks/profile_integrated_sparse.py --group E0c|E2|E4_prep --output ...`
+for a single warmed complete-attention Kineto capture and bounded kernel summary.
+`benchmark_fp16_preparation.py --reference sm120 --preserve-reference-mean`
+checks the retained preparation variant against the original pack/pooling path.

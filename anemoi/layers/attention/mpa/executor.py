@@ -70,6 +70,15 @@ def _sparse_execution_backend(query_block_size: int, pure_fp16: bool) -> str:
     return backend
 
 
+def _sm120_fp16_preparation(query_block_size: int, pure_fp16: bool) -> str:
+    mode = os.environ.get("ANEMOI_SM120_FP16_PREPARATION", "legacy")
+    if mode not in ("legacy", "fused_max"):
+        raise ValueError("ANEMOI_SM120_FP16_PREPARATION must be legacy or fused_max")
+    if mode == "fused_max" and (query_block_size != 64 or not pure_fp16):
+        raise ValueError("fused Max preparation requires pure FP16 Q64")
+    return mode
+
+
 def _warmup_sync(stage: str, device: torch.device) -> None:
     if os.environ.get("ANEMOI_MPA_WARMUP_SYNC") != "1":
         return
@@ -1053,6 +1062,7 @@ def sm120_ragged_h3_attention(
     raw_query = q_bshd.permute(0, 2, 1, 3)
     raw_key = k_bshd.permute(0, 2, 1, 3)
     raw_value = v_bshd.permute(0, 2, 1, 3)
+    preparation_mode = _sm120_fp16_preparation(query_block_size, phases == ("fp16",))
     if any(phase in phases for phase in ("nvfp4", "int8", "mxfp8")):
         (
             q_pool,
@@ -1080,6 +1090,15 @@ def sm120_ragged_h3_attention(
             has_maxpool=maxpool_weight != 0.0,
             global_scales=global_scales,
         )
+    elif preparation_mode == "fused_max":
+        prepared = prepare_h3_sm89_int8_operands(
+            raw_query, raw_key, raw_value, layout.indices, layout.slot_valid, layout.counts,
+            prefix_tokens=prefix_tokens, query_block_size=query_block_size,
+            has_maxpool=maxpool_weight != 0.0, quantize_operands=False,
+        )
+        query_fp16, key_fp16, value_fp16 = prepared[2:5]
+        q_max_pool, k_max_pool = prepared[12:14]
+        del prepared
     else:
         query_fp16, key_fp16, value_fp16 = pack_h3_k64_qkv(
             raw_query,
@@ -1113,7 +1132,7 @@ def sm120_ragged_h3_attention(
     if not any(phase in phases for phase in ("nvfp4", "int8", "mxfp8")):
         q_pool = _pool_query(query_fp16, video_counts, query_block_size)
         k_pool = _pool_query(key_video, video_counts, query_block_size)
-        if maxpool_weight != 0.0:
+        if maxpool_weight != 0.0 and preparation_mode == "legacy":
             q_max_pool = _pool_query(
                 query_fp16, video_counts, query_block_size, maximum=True
             )

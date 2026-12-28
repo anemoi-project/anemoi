@@ -49,6 +49,14 @@ def main():
     if capability == (9, 0):
         groups = {"E0c": ("legacy", "legacy"), "E1": ("legacy", "native"),
                   "E2": ("cudnn", "legacy"), "E3": ("cudnn", "native")}
+    elif capability == (12, 0):
+        groups["E4_prep"] = ("legacy", "legacy")
+
+    def select(group, backend, preparation):
+        os.environ.update(
+            ANEMOI_SPARSE_BACKEND=backend, ANEMOI_FP16_PREPARATION=preparation,
+            ANEMOI_SM120_FP16_PREPARATION="fused_max" if group == "E4_prep" else "legacy",
+        )
 
     def execute():
         return execute_ragged_attention(*inputs, **options)
@@ -56,7 +64,7 @@ def main():
     reference = None
     comparisons = {}
     for group, (backend, preparation) in groups.items():
-        os.environ.update(ANEMOI_SPARSE_BACKEND=backend, ANEMOI_FP16_PREPARATION=preparation)
+        select(group, backend, preparation)
         output = execute()
         if reference is None:
             reference = output
@@ -73,13 +81,13 @@ def main():
     torch.cuda.synchronize()
     timings = {}
     for group, (backend, preparation) in groups.items():
-        os.environ.update(ANEMOI_SPARSE_BACKEND=backend, ANEMOI_FP16_PREPARATION=preparation)
+        select(group, backend, preparation)
         timings[group] = measure(execute, args.repeats)
     if args.profile_iteration:
         torch.cuda.synchronize()
         torch.cuda.cudart().cudaProfilerStart()
         for group, (backend, preparation) in groups.items():
-            os.environ.update(ANEMOI_SPARSE_BACKEND=backend, ANEMOI_FP16_PREPARATION=preparation)
+            select(group, backend, preparation)
             torch.cuda.nvtx.range_push(group)
             output = execute()
             torch.cuda.nvtx.range_pop()
