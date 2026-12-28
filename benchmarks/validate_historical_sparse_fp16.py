@@ -85,16 +85,26 @@ def run_case(prefix_tokens: int, device: torch.device) -> dict:
     native_ids, _, _, native_counts = torch.ops.mixed_attention.sm89_h3_materialize_route(
         logical_ids, zeros, zeros, counts, 64, prefix_blocks, 2, False, True,
     )
-    historical, historical_lse = torch.ops.mixed_attention.k64_fp16_attention_forward(
-        query, key, value, native_ids, native_counts, valid_counts, scale,
-    )
+    operation = torch.ops.mixed_attention.k64_fp16_attention_forward.default
+    supports_prefix_stages = "prefix_stages" in str(operation._schema)
+    native_arguments = (query, key, value, native_ids, native_counts, valid_counts, scale)
+    if supports_prefix_stages:
+        native_arguments += (prefix_blocks,)
+    historical, historical_lse = operation(*native_arguments)
     corrected, corrected_lse = torch.ops.mixed_attention.k64_fp16_attention_forward(
         query, key, value, explicit_ids, counts + prefix_blocks, valid_counts, scale,
     )
+    empty_rows = (counts + prefix_blocks == 0).repeat_interleave(64, dim=2).unsqueeze(-1)
+    raw_empty_nonfinite = int((~torch.isfinite(historical) & empty_rows).sum().item())
+    historical = historical.masked_fill(empty_rows, 0)
+    corrected = corrected.masked_fill(empty_rows, 0)
     torch.cuda.synchronize(device)
     return {
         "prefix_tokens": prefix_tokens,
         "prefix_blocks": prefix_blocks,
+        "supports_prefix_stages": supports_prefix_stages,
+        "empty_row_contract": "raw output undefined; zero completion mirrors production output assembly",
+        "raw_empty_nonfinite_elements": raw_empty_nonfinite,
         "ragged_video_lengths": [63, 60, 64],
         "historical": error_metrics(historical, expected),
         "explicit_metadata_candidate": error_metrics(corrected, expected),
