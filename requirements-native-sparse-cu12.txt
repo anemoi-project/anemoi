@@ -1,0 +1,4 @@
+nvidia-cudnn-frontend==1.35.1
+nvidia-cutlass-dsl[cu12]==4.9.1
+apache-tvm-ffi==0.1.11
+cuda-bindings==12.9.11

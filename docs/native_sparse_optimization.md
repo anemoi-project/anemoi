@@ -56,3 +56,48 @@ available for E0c/E2 ablations; unsupported precision combinations fail explicit
 `benchmarks/benchmark_fp16_preparation.py` checks bitwise descriptor/packing,
 DraftMap and global route equivalence before reporting preparation-only timing.
 Full attention and generation timing are separate gates, not implied by this test.
+
+## Native cuDNN executor
+
+`backends/native_sparse.py` accepts padded BHSD FP16/BF16 operands and explicit
+per-query-head indices/counts. It performs no casts, layout copies, mask merging,
+per-row Top-K substitution or attention fallback. SM100 Q64 rejects FP16.
+The original Dense Prefix Query must remain outside this video executor.
+All Prefix KV blocks are explicitly included in each video-query selection.
+
+`lower_explicit_metadata` consumes trusted original-router IDs and counts. Their
+values must be unique valid logical video block IDs, with counts in `[0,Nvideo]`.
+It never reads `.item()` or copies metadata to the CPU. Its named Triton kernel
+only lowers metadata; it is not a Triton attention implementation or fallback.
+The full worst-case capacity is retained, only valid slots are written, and
+caller-owned workspaces can be reused. Callers must not concurrently share a
+mutable workspace across requests or streams.
+
+Pinned frontend 1.35.1 corresponds to upstream release
+`9fcfa0e86cff618778fcfb9eb0e96b541dcf2cef`; the installed BSA API matches that
+release source SHA256
+`bc46e44f198246362adbd6a83b5dd514d87d3ff9aaa2a8e1cb7f3de7667200d3`.
+Use the separate cu12/cu13 requirement files only in a new environment with a
+compatible Torch already selected. The measured environment used Torch
+2.9.1+cu128 and Triton 3.5.1. These requirement files do not install or upgrade
+Torch, the system driver, or the CUDA toolkit.
+
+| Target | FP16 small output/LSE | Dynamic graph and two streams | Full H3 |
+|---|---|---|---|
+| H200 SM90 | Six Prefix cases passed | Pending | Not run |
+| RTX5090 SM120 | Six Prefix cases passed | Passed | Not run |
+| H100 SM90 | Not run | Not run | Not run |
+| B200 SM100 | BF16 only; not run | Not run | Not run |
+
+The 5090 driver 570.144 requires the tested CUDA-12 bindings; selecting the newest
+CUDA-13 bindings failed driver admission. H200 driver 620.70.06 admitted the
+tested CUDA-13 stack. Do not infer either software stack works on another host.
+
+Run `benchmarks/validate_native_sparse.py` for independent FP32 output/LSE
+references, and `benchmarks/validate_native_sparse_graph.py` for actual capture,
+in-place metadata updates and separate stream/workspace ownership.
+`benchmarks/benchmark_native_sparse.py` measures frozen synthetic global-budget
+routing. Its backend-call event time includes internal scheduling; use its
+profiling iteration and Nsight kernel breakdown for true mainloop-only time.
+The cuDNN API always returns natural LSE in this version; the historical E0c
+operator has no LSE. This distinction is recorded, not hidden.
