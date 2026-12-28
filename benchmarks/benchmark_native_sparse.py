@@ -104,8 +104,10 @@ def main():
     if args.profile_iteration:
         torch.cuda.synchronize()
         torch.cuda.cudart().cudaProfilerStart()
-        for operation in calls.values():
+        for name, operation in calls.items():
+            torch.cuda.nvtx.range_push(name)
             result = operation()
+            torch.cuda.nvtx.range_pop()
         torch.cuda.synchronize()
         torch.cuda.cudart().cudaProfilerStop()
         del result
