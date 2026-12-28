@@ -213,6 +213,7 @@ def native_k64_mixed_attention(
             fp16_block_counts,
             valid_k_counts,
             scale,
+            fp16_prefix_blocks,
         )
 
     operands = prepared_operands

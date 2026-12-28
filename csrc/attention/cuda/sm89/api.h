@@ -58,7 +58,8 @@ std::tuple<torch::Tensor, torch::Tensor> k64_fp16_attention_forward(
     torch::Tensor block_ids,
     torch::Tensor block_counts,
     torch::Tensor valid_k_counts,
-    double softmax_scale);
+    double softmax_scale,
+    int64_t prefix_stages);
 
 // Audit-only Q128 counterpart used to measure the standalone FP16 phase
 // floor on the same physical K64 route as the Q128 mixed specialization.
@@ -69,7 +70,8 @@ std::tuple<torch::Tensor, torch::Tensor> q128_k64_fp16_attention_forward(
     torch::Tensor block_ids,
     torch::Tensor block_counts,
     torch::Tensor valid_k_counts,
-    double softmax_scale);
+    double softmax_scale,
+    int64_t prefix_stages);
 
 // Native Q64xK64 mixed executor. Q/K use the project INT8 tensor-core
 // representation and V uses E4M3; selected rescue blocks consume the exact

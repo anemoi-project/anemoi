@@ -42,7 +42,8 @@ std::tuple<torch::Tensor, torch::Tensor> fp16_attention_forward(
     torch::Tensor block_ids,
     torch::Tensor block_counts,
     torch::Tensor valid_k_counts,
-    double softmax_scale) {
+    double softmax_scale,
+    int64_t prefix_stages) {
   static_assert(QueryBlock == 64 || QueryBlock == 128);
   for (const auto& item : {
            std::pair<const torch::Tensor*, const char*>(&query, "query"),
@@ -91,6 +92,9 @@ std::tuple<torch::Tensor, torch::Tensor> fp16_attention_forward(
       (query.size(2) + QueryBlock - 1) / QueryBlock;
   const int64_t key_blocks = key.size(2) / 64;
   TORCH_CHECK(
+      prefix_stages >= 0 && prefix_stages <= key_blocks,
+      "prefix_stages must be between zero and the physical KV block count");
+  TORCH_CHECK(
       block_ids.sizes() == torch::IntArrayRef(
           {query.size(0), query.size(1), query_blocks, key_blocks}),
       "block_ids must have shape [B,Hq,ceil(Q/query_block),K/64]");
@@ -119,7 +123,8 @@ std::tuple<torch::Tensor, torch::Tensor> fp16_attention_forward(
           reinterpret_cast<half*>(output.data_ptr<at::Half>()),
           nullptr, nullptr, block_ids.data_ptr<int32_t>(),
           block_counts.data_ptr<int32_t>(), nullptr, nullptr, nullptr,
-          valid_k_counts.data_ptr<int32_t>(), nullptr, 0,
+          valid_k_counts.data_ptr<int32_t>(), nullptr,
+          static_cast<uint32_t>(prefix_stages),
           static_cast<uint32_t>(query.size(0)),
           static_cast<uint32_t>(query.size(2)),
           static_cast<uint32_t>(key.size(2)), 0,
@@ -135,7 +140,8 @@ std::tuple<torch::Tensor, torch::Tensor> fp16_attention_forward(
           reinterpret_cast<half*>(output.data_ptr<at::Half>()),
           nullptr, nullptr, block_ids.data_ptr<int32_t>(),
           block_counts.data_ptr<int32_t>(), nullptr, nullptr, nullptr,
-          valid_k_counts.data_ptr<int32_t>(), nullptr, 0,
+          valid_k_counts.data_ptr<int32_t>(), nullptr,
+          static_cast<uint32_t>(prefix_stages),
           static_cast<uint32_t>(query.size(0)),
           static_cast<uint32_t>(query.size(2)),
           static_cast<uint32_t>(key.size(2)), 0,
@@ -152,7 +158,8 @@ std::tuple<torch::Tensor, torch::Tensor> fp16_attention_forward(
         reinterpret_cast<half*>(output.data_ptr<at::Half>()),
         nullptr, nullptr, block_ids.data_ptr<int32_t>(),
         block_counts.data_ptr<int32_t>(), nullptr, nullptr, nullptr,
-        valid_k_counts.data_ptr<int32_t>(), nullptr, 0,
+        valid_k_counts.data_ptr<int32_t>(), nullptr,
+        static_cast<uint32_t>(prefix_stages),
         static_cast<uint32_t>(query.size(0)),
         static_cast<uint32_t>(query.size(2)),
         static_cast<uint32_t>(key.size(2)), 0,
@@ -168,7 +175,8 @@ std::tuple<torch::Tensor, torch::Tensor> fp16_attention_forward(
         reinterpret_cast<half*>(output.data_ptr<at::Half>()),
         nullptr, nullptr, block_ids.data_ptr<int32_t>(),
         block_counts.data_ptr<int32_t>(), nullptr, nullptr, nullptr,
-        valid_k_counts.data_ptr<int32_t>(), nullptr, 0,
+        valid_k_counts.data_ptr<int32_t>(), nullptr,
+        static_cast<uint32_t>(prefix_stages),
         static_cast<uint32_t>(query.size(0)),
         static_cast<uint32_t>(query.size(2)),
         static_cast<uint32_t>(key.size(2)), 0,
@@ -183,19 +191,19 @@ std::tuple<torch::Tensor, torch::Tensor> fp16_attention_forward(
 std::tuple<torch::Tensor, torch::Tensor> k64_fp16_attention_forward(
     torch::Tensor query, torch::Tensor key, torch::Tensor value,
     torch::Tensor block_ids, torch::Tensor block_counts,
-    torch::Tensor valid_k_counts, double softmax_scale) {
+    torch::Tensor valid_k_counts, double softmax_scale, int64_t prefix_stages) {
   return fp16_attention_forward<64>(
       query, key, value, block_ids, block_counts, valid_k_counts,
-      softmax_scale);
+      softmax_scale, prefix_stages);
 }
 
 std::tuple<torch::Tensor, torch::Tensor> q128_k64_fp16_attention_forward(
     torch::Tensor query, torch::Tensor key, torch::Tensor value,
     torch::Tensor block_ids, torch::Tensor block_counts,
-    torch::Tensor valid_k_counts, double softmax_scale) {
+    torch::Tensor valid_k_counts, double softmax_scale, int64_t prefix_stages) {
   return fp16_attention_forward<128>(
       query, key, value, block_ids, block_counts, valid_k_counts,
-      softmax_scale);
+      softmax_scale, prefix_stages);
 }
 
 template <uint32_t QueryBlock, bool SmoothK>

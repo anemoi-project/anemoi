@@ -164,13 +164,14 @@ class SM89Int8PrefixBackendTests(unittest.TestCase):
                 counts,
                 valid,
                 active_int8=False,
+                fp16_prefix_blocks=1,
             )
 
         self.assertEqual(result, ("output", "lse"))
         mixed_operation.assert_not_called()
         self.assertEqual(
             fp16_operation.call_args.args,
-            (query, key, value, route, counts, valid, 1.0 / math.sqrt(128)),
+            (query, key, value, route, counts, valid, 1.0 / math.sqrt(128), 1),
         )
 
     def test_route_wrapper_forwards_fixed_budget_anchors(self) -> None:

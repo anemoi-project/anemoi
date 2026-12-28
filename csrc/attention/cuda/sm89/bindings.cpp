@@ -24,12 +24,14 @@ TORCH_LIBRARY_FRAGMENT(mixed_attention, m) {
   m.def(
       "k64_fp16_attention_forward("
       "Tensor query, Tensor key, Tensor value, Tensor block_ids, "
-      "Tensor block_counts, Tensor valid_k_counts, float softmax_scale) "
+      "Tensor block_counts, Tensor valid_k_counts, float softmax_scale, "
+      "int prefix_stages=0) "
       "-> (Tensor, Tensor)");
   m.def(
       "q128_k64_fp16_attention_forward("
       "Tensor query, Tensor key, Tensor value, Tensor block_ids, "
-      "Tensor block_counts, Tensor valid_k_counts, float softmax_scale) "
+      "Tensor block_counts, Tensor valid_k_counts, float softmax_scale, "
+      "int prefix_stages=0) "
       "-> (Tensor, Tensor)");
   m.def(
       "k64_mixed_attention_forward("
