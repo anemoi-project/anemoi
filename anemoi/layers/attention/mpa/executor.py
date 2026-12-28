@@ -864,8 +864,8 @@ def sm89_ragged_h3_attention(
         valid_k,
         fp16_prefix_blocks=0 if prefix_kv_int8 else prefix_blocks,
         prepared_operands=prepared_operands,
-        active_int8=ratios[0] > 0.0 or prefix_kv_int8,
-        active_fp16=ratios[1] > 0.0 or not prefix_kv_int8,
+        active_int8=ratios[0] > 0.0 or (prefix_tokens > 0 and prefix_kv_int8),
+        active_fp16=ratios[1] > 0.0 or (prefix_tokens > 0 and not prefix_kv_int8),
         query_block=query_block_size,
     )
     _warmup_sync("mixed attention", q_bshd.device)
