@@ -1,0 +1,146 @@
+"""Real raw H3 BF16 inputs: complete Attention comparison with exact route gate."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+import torch
+import torch.nn.functional as F
+from torch.nn.attention import SDPBackend,sdpa_kernel
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from sparse_benchmark_utils import inventory,provenance,file_hash,one_call,alternating,kernel_profiles
+
+
+def sampled_raw_reference(inputs,payload,output):
+    q,k,v=inputs
+    prefix=payload["prefix_tokens"];pb=(prefix+63)//64
+    layout=payload["layout_indices"].reshape(-1,64).to(q.device)
+    lengths=payload["layout_counts"]
+    counts=payload["counts"][0]
+    explicit=payload["indices"][0].to(q.device)
+    valid=payload["valid_key_counts"][0].to(q.device)
+    records=[]
+    for h in sorted({0,q.size(2)//2,q.size(2)-1}):
+        for row in sorted({0,layout.size(0)//2,layout.size(0)-1,int(counts[h].argmax())}):
+            n=int(counts[h,row]);blocks=explicit[h,row,:n].long()
+            offsets=torch.arange(64,device=q.device)[None,:]
+            positions=torch.where(blocks[:,None]<pb,blocks[:,None]*64+offsets,
+                layout[(blocks-pb).clamp_min(0)[:,None],offsets]+prefix)
+            positions=positions[offsets<valid[blocks,None]]
+            qt=layout[row,torch.tensor([0,min(31,int(lengths[row])-1)],device=q.device)]+prefix
+            logits=q[0,qt,h].float()@k[0,positions,h].float().T*(q.size(-1)**-.5)
+            expected=logits.softmax(-1).nan_to_num()@v[0,positions,h].float()
+            actual=output[0,qt,h].float();diff=actual-expected
+            record={"head":h,"query_block":row,"selected_blocks":n,"max_abs":diff.abs().max().item(),
+                    "relative_l2":(diff.norm()/expected.norm().clamp_min(1e-12)).item(),
+                    "pass":torch.allclose(actual,expected,atol=.08,rtol=.02)}
+            records.append(record)
+        if prefix:
+            qt=torch.tensor([0,prefix-1],device=q.device)
+            logits=q[0,qt,h].float()@k[0,:,h].float().T*(q.size(-1)**-.5)
+            expected=logits.softmax(-1)@v[0,:,h].float()
+            actual=output[0,qt,h].float()
+            records.append({"head":h,"dense_prefix_queries":True,"max_abs":(actual-expected).abs().max().item(),
+                            "pass":torch.allclose(actual,expected,atol=.08,rtol=.02)})
+    if not all(r["pass"] for r in records):raise AssertionError(records)
+    return records
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--snapshot",type=Path,required=True)
+    parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--repeats",type=int,default=9)
+    parser.add_argument("--profile-repeats",type=int,default=1)
+    parser.add_argument("--nsys",action="store_true")
+    args=parser.parse_args()
+    if args.output.exists():raise FileExistsError(args.output)
+    from anemoi.layers.attention.mpa import executor
+    from anemoi.layers.attention.mpa.backends.native_sparse import lower_explicit_metadata
+    torch.backends.cuda.matmul.allow_tf32=False
+    before=inventory()
+    assert torch.cuda.get_device_capability()==(9,0)
+    payload=torch.load(args.snapshot,map_location="cpu",mmap=True,weights_only=True)
+    assert payload["raw_to_executed_packing_bitwise_equal"]
+    assert payload["raw_input_dtype"]=="torch.bfloat16"
+    inputs=[payload[name].cuda() for name in ("raw_query_bshd","raw_key_bshd","raw_value_bshd")]
+    prefix=payload["prefix_tokens"];pb=(prefix+63)//64
+    options=dict(prefix_tokens=prefix,video_shape=tuple(payload["video_shape"]),layer=0,query_block_size=64,
+                 sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,prefix_kv_precision="fp16",
+                 prefix_query_precision="fp16",maxpool_weight=.2)
+    groups={"B0_bf16_input_fp16_inner":("legacy","owned",0,1),
+            "C1_bf16_inline_stage1":("hopper_native","owned",0,1),
+            "C1_bf16_producer1_stage2":("hopper_native","owned",1,2),
+            "cuDNN_bf16_same_peripherals":("hopper_native","cudnn",0,1)}
+    def run(group):
+        backend,mainloop,pw,stage=groups[group]
+        os.environ.update(ANEMOI_SPARSE_BACKEND=backend,ANEMOI_FP16_PREPARATION="native",
+                          ANEMOI_HOPPER_MAINLOOP=mainloop,ANEMOI_HOPPER_PRODUCER_WARPS=str(pw),ANEMOI_HOPPER_STAGES=str(stage),ANEMOI_HOPPER_ORDER="0")
+        return executor.execute_ragged_attention(*inputs,**options)
+    calls={name:(lambda name=name:run(name)) for name in groups}
+    record={"scope":"complete Attention from actual raw H3 BF16 inputs to BSHD output; not generation",
+            "snapshot":str(args.snapshot),"snapshot_sha256":file_hash(args.snapshot),"origin":payload["provenance"],
+            "shape":list(inputs[0].shape),"input_dtype":"BF16","options":options,
+            "occupancy_before":before,"provenance":provenance(ROOT),"first_call":{},"sampled_fp32_reference":{},
+            "route_matches_capture":{},"backend_rejections":{}}
+    route_fn=executor._route_sm89_probability
+    captured={}
+    def route_gate(*a,**kw):
+        route=route_fn(*a,**kw)
+        metadata=lower_explicit_metadata(route.block_ids,route.fp16_counts,pb)
+        counts=metadata.counts.cpu();ids=metadata.indices.cpu()
+        active=torch.arange(ids.size(-1))[None,None,None,:]<counts[...,None]
+        captured["equal"]=torch.equal(counts,payload["counts"]) and torch.equal(ids[active],payload["indices"][active])
+        return route
+    for name,call in calls.items():
+        with patch.object(executor,"_route_sm89_probability",side_effect=route_gate):
+            (out),timing=one_call(call)
+        assert captured["equal"],f"{name} changed original recorded router selections"
+        record["route_matches_capture"][name]=True
+        record["first_call"][name]=timing
+        record["sampled_fp32_reference"][name]=sampled_raw_reference(inputs,payload,out)
+        del out
+        print(json.dumps({"stage":"reference_pass","candidate":name,**timing}),flush=True)
+    # Full Dense uses all original Keys, without sparse metadata or padding.
+    # Both established optimized Torch backends are measured; report both.
+    for name,backend in (("Dense_BF16_torch_flash",SDPBackend.FLASH_ATTENTION),
+                         ("Dense_BF16_torch_cudnn",SDPBackend.CUDNN_ATTENTION)):
+        def dense(backend=backend):
+            with sdpa_kernel(backend):
+                return F.scaled_dot_product_attention(*(x.transpose(1,2) for x in inputs)).transpose(1,2).contiguous()
+        try:
+            out,timing=one_call(dense);del out
+            calls[name]=dense;record["first_call"][name]=timing
+        except Exception as exc:record["backend_rejections"][name]=str(exc)
+    for call in calls.values():
+        for _ in range(2):out=call();del out
+    record["timings"]=alternating(calls,args.repeats)
+    record["profiles"]=kernel_profiles(calls,args.profile_repeats) if args.profile_repeats else {}
+    dense_times={k:v["median_event_span_ms"] for k,v in record["timings"].items() if k.startswith("Dense_")}
+    best_dense=min(dense_times,key=dense_times.get)
+    record["dense_denominator"]=best_dense
+    record["bf16_same_card_attention_speedups"]={k:dense_times[best_dense]/v["median_event_span_ms"]
+        for k,v in record["timings"].items() if k in groups and groups[k][0]=="hopper_native"}
+    record["dtype_note"]="B0 consumes BF16 model inputs but packs/executes FP16 internally. C1/cuDNN BF16 groups keep BF16 operands. Do not call their ratio pure same-arithmetic kernel optimization."
+    if args.nsys:
+        torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStart()
+        for name,call in calls.items():
+            torch.cuda.nvtx.range_push(name);out=call();torch.cuda.nvtx.range_pop();del out
+        torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStop()
+    record["occupancy_after"]=inventory()
+    record["native_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_NATIVE_MANIFEST"]).read_text())
+    record["peripheral_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_PERIPHERAL_MANIFEST"]).read_text())
+    args.output.parent.mkdir(parents=True,exist_ok=True)
+    args.output.write_text(json.dumps(record,indent=2)+"\n")
+    print(json.dumps({"median_ms":{k:v["median_event_span_ms"] for k,v in record["timings"].items()},
+                      "speedups":record["bf16_same_card_attention_speedups"]},indent=2),flush=True)
+
+
+if __name__=="__main__":
+    with torch.inference_mode():main()

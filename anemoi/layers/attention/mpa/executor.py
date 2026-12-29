@@ -731,6 +731,10 @@ def sm89_ragged_h3_attention(
     if preparation_mode not in ("legacy", "native"):
         raise ValueError("ANEMOI_FP16_PREPARATION must be legacy or native")
     native_bf16 = execution_backend == "hopper_native"
+    hopper_mainloop = os.environ.get("ANEMOI_HOPPER_MAINLOOP","owned")
+    if native_bf16 and hopper_mainloop not in ("owned","cudnn"):
+        raise ValueError("ANEMOI_HOPPER_MAINLOOP must be owned or cudnn; no fallback")
+    explicit_bf16 = native_bf16 and hopper_mainloop == "cudnn"
     if native_bf16 and any(x.dtype != torch.bfloat16 for x in (q_bshd,k_bshd,v_bshd)):
         raise ValueError("hopper_native requires original BF16 inputs; no implicit cast or fallback")
     quantize_operands = preparation_mode == "legacy" and not native_bf16
@@ -884,7 +888,7 @@ def sm89_ragged_h3_attention(
         int8_ratio=ratios[0],
         fp16_ratio=ratios[1],
     )
-    if execution_backend == "cudnn":
+    if execution_backend == "cudnn" or explicit_bf16:
         from .backends.native_sparse import cudnn_sparse_attention, lower_explicit_metadata
 
         native_metadata = lower_explicit_metadata(route.block_ids, route.fp16_counts, prefix_blocks)
@@ -919,14 +923,20 @@ def sm89_ragged_h3_attention(
             q_packed, key_fp16, value_fp16, ids, fp16_counts, valid_k,
             scale=q_packed.size(-1) ** -0.5, prefix_blocks=prefix_blocks)
     elif native_bf16:
-        from .backends.hopper_native import hopper_native_attention
+        if explicit_bf16:
+            video_output, _ = cudnn_sparse_attention(
+                q_packed,key_fp16,value_fp16,native_metadata,valid_k,
+                softmax_scale=q_packed.size(-1) ** -0.5,allow_empty=prefix_blocks==0)
+            del native_metadata
+        else:
+            from .backends.hopper_native import hopper_native_attention
 
-        video_output, _ = hopper_native_attention(
-            q_packed,key_fp16,value_fp16,ids,fp16_counts,valid_k,
-            scale=q_packed.size(-1) ** -0.5,prefix_blocks=prefix_blocks,
-            stages=int(os.environ.get("ANEMOI_HOPPER_STAGES","1")),
-            order=int(os.environ.get("ANEMOI_HOPPER_ORDER","0")),
-            producer_warps=int(os.environ.get("ANEMOI_HOPPER_PRODUCER_WARPS","0")))
+            video_output, _ = hopper_native_attention(
+                q_packed,key_fp16,value_fp16,ids,fp16_counts,valid_k,
+                scale=q_packed.size(-1) ** -0.5,prefix_blocks=prefix_blocks,
+                stages=int(os.environ.get("ANEMOI_HOPPER_STAGES","1")),
+                order=int(os.environ.get("ANEMOI_HOPPER_ORDER","0")),
+                producer_warps=int(os.environ.get("ANEMOI_HOPPER_PRODUCER_WARPS","0")))
     else:
         video_output, _ = native_k64_mixed_attention(
             q_packed,
