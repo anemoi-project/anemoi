@@ -101,6 +101,16 @@ def main():
     pointers = json.loads((output / "runtime_paths.json").read_text())
     sys.path[:0] = [str(source), pointers["anemoi_pythonpath"], pointers["diffusers_pythonpath"]]
     config = json.loads((source / "experiment_config.json").read_text())
+    fa4_source=receipt.get("fa4_prefix_source")
+    if fa4_source:
+        fa4_root=Path(fa4_source["root"])
+        if subprocess.check_output(["git","-C",str(fa4_root),"rev-parse","HEAD"],text=True).strip()!=fa4_source["commit"]:
+            raise RuntimeError("FA4 Prefix source revision changed")
+        for relative,expected_hash in fa4_source["files"].items():
+            if hashlib.sha256((fa4_root/relative).read_bytes()).hexdigest()!=expected_hash:
+                raise RuntimeError(f"FA4 Prefix source changed: {relative}")
+        from anemoi.layers.attention.mpa.backends.fa4_hopper_prefix import load_prefix_fa4
+        load_prefix_fa4(str(fa4_root))
     dependency_record = check_dependencies(output, pointers, config)
     for name,artifact in receipt.get("hopper_artifacts",{}).items():
         for key in ("manifest","library"):
@@ -120,7 +130,8 @@ def main():
         "checkpoint_index_sha256": hashlib.sha256(checkpoint_index.read_bytes()).hexdigest(),
         "runtime_commit": receipt["runtime_commit"], "native_extensions": receipt["native_extensions"],
         "backend": receipt["backend"], "preparation": receipt["preparation"],
-        "hopper_artifacts":receipt.get("hopper_artifacts",{}),
+        "hopper_artifacts":receipt.get("hopper_artifacts",{}),"fa4_prefix_source":fa4_source,
+        "hopper_preparation":receipt.get("hopper_preparation","original"),"hopper_prefix_schedule":receipt.get("hopper_prefix_schedule","original"),
         "experiment_arm": receipt.get("experiment_arm", "original Sparse method"),
         "torch_version": torch.__version__,
         "versions": {name: importlib.metadata.version(name) for name in
@@ -167,9 +178,10 @@ def main():
         return result
 
     if receipt["backend"] in ("cudnn","hopper_native"):
-        native_attribute="cudnn_sparse_attention" if receipt["backend"]=="cudnn" else "hopper_native_attention"
+        native_is_cudnn=receipt["backend"]=="cudnn" or receipt.get("hopper_mainloop")=="cudnn"
+        native_attribute="cudnn_sparse_attention" if native_is_cudnn else "hopper_native_attention"
         native_module = importlib.import_module("anemoi.layers.attention.mpa.backends."+
-                                               ("native_sparse" if receipt["backend"]=="cudnn" else "hopper_native"))
+                                               ("native_sparse" if native_is_cudnn else "hopper_native"))
         original_native = getattr(native_module,native_attribute)
         record["native_sparse_calls"] = 0
         if args.diagnose_first_use and receipt["backend"]=="cudnn":
