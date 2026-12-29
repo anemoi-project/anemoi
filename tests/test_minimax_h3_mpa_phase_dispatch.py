@@ -514,7 +514,8 @@ class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
     def test_sm89_prefix_int8_reuses_operands_and_overlaps_preparation(self) -> None:
         source = inspect.getsource(native.sm89_ragged_h3_attention)
 
-        self.assertEqual(source.count("prepare_h3_sm89_int8_operands("), 1)
+        self.assertIn("prepare_operation = prepare_h3_sm89_int8_operands", source)
+        self.assertEqual(source.count("prepare_operation("), 1)
         self.assertNotIn("prepare_k64_fp8_operands(", source)
         self.assertEqual(source.count("sm89_h3_materialize_route("), 1)
         self.assertIn("prepared_operands=prepared_operands", source)
@@ -527,7 +528,7 @@ class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
         )
         self.assertIn("prefix_stream.wait_stream(current_stream)", source)
         prefix_quant = source.index("prefix_q8, prefix_q_scale = prepare_prefix_q_int8(")
-        video_prepare = source.index("prepare_h3_sm89_int8_operands(")
+        video_prepare = source.index("prepare_operation(")
         prefix_launch = source.index("prefix_output = sm89_q64_prefix_int8_attention(")
         self.assertLess(prefix_quant, video_prepare)
         self.assertLess(video_prepare, prefix_launch)
