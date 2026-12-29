@@ -14,6 +14,8 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.9}"
 export PATH="$CUDA_HOME/bin:$PATH"
 export TORCH_CUDA_ARCH_LIST=9.0a
 export MAX_JOBS="${MAX_JOBS:-2}"
+"$python_bin" -m pip install --no-deps --target "$install_root/fa4_deps" \
+  quack-kernels==0.5.3 torch-c-dlpack-ext==0.1.5
 if [[ $# -ge 2 ]]; then
   fa4_root="$(cd "$2" && pwd)"
 else
@@ -35,5 +37,6 @@ MPA_PYTHON="$python_bin" MPA_CUDA_HOME="$CUDA_HOME" MPA_CUDA_ARCH_LIST=9.0a \
   > "$install_root/router_build.log" 2>&1
 "$python_bin" "$repo_root/scripts/configure_hopper.py" --output "$install_root/runtime.json" \
   --peripheral-manifest "$install_root/peripheral_build.json" \
-  --router-manifest "$install_root/router_build.json" --fa4-root "$fa4_root"
+  --router-manifest "$install_root/router_build.json" --fa4-root "$fa4_root" \
+  --fa4-pythonpath "$install_root/fa4_deps"
 echo "Set ANEMOI_HOPPER_CONFIG=$install_root/runtime.json (SM90 BF16 Q64 defaults to cuDNN)."

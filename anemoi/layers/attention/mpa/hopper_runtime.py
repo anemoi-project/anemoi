@@ -6,6 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import sys
 
 import torch
 
@@ -62,6 +63,9 @@ def verify_fa4_config(root):
         for name, expected in config["fa4_sources"].items():
             if hashlib.sha256((Path(root)/name).read_bytes()).hexdigest() != expected:
                 raise RuntimeError(f"configured FA4 source changed: {name}")
+        for path in reversed(config.get("fa4_pythonpath",[])):
+            path=str(Path(path).resolve(strict=True))
+            if path not in sys.path:sys.path.insert(0,path)
 
 
 @lru_cache(maxsize=32)

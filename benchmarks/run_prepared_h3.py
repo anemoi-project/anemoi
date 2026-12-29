@@ -237,7 +237,7 @@ def main():
                 raise RuntimeError("Dense SDPA backend was not pinned exclusively to Flash")
             runpy.run_path(str(entry), run_name="__main__")
         torch.cuda.synchronize()
-        if receipt["backend"] in ("cudnn","hopper_native") and not record["native_sparse_calls"]:
+        if receipt["backend"] in ("cudnn","hopper_native","hopper_cudnn") and not record["native_sparse_calls"]:
             raise RuntimeError("native arm completed without a native sparse call")
         if args.profile_native_call and "profiled_native_call" not in record:
             raise RuntimeError("requested native sparse profile was never captured")

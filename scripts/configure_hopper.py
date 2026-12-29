@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--peripheral-manifest",type=Path,required=True)
     parser.add_argument("--router-manifest",type=Path,required=True)
     parser.add_argument("--fa4-root",type=Path,required=True)
+    parser.add_argument("--fa4-pythonpath",type=Path,action="append",default=[],help="isolated pinned quack/dlpack dependencies")
     args = parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     artifacts = {}
@@ -27,6 +28,12 @@ def main():
             raise RuntimeError(f"unverified {name} build")
         artifacts[name] = dict(manifest=str(path), manifest_sha256=digest(path),
                                library=receipt["library"],library_sha256=receipt["library_sha256"])
+    import torch
+    for artifact in artifacts.values():torch.ops.load_library(artifact["library"])
+    if len(torch.ops.draftattn_hopper_router.route.default._schema.arguments)!=8:
+        raise RuntimeError("old Router ABI; rebuild the warp-pack Router with this checkout")
+    if not hasattr(torch.ops.draftattn_hopper_peripherals,"prepare_vector"):
+        raise RuntimeError("old peripheral ABI; rebuild vector preparation with this checkout")
     fa4 = args.fa4_root.resolve(strict=True)
     commit = subprocess.check_output(["git","-C",str(fa4),"rev-parse","HEAD"],text=True).strip()
     if commit != "928cdea0aaa96ea99a366109cc64d4207a69b84d":
@@ -38,6 +45,7 @@ def main():
     record = dict(schema_version=1,architecture="sm_90a",profile="hopper_cudnn",
                   peripheral_manifest=artifacts["peripheral"]["manifest"],router_manifest=artifacts["router"]["manifest"],
                   artifacts=artifacts,fa4_root=str(fa4),fa4_commit=commit,versions=versions,
+                  fa4_pythonpath=[str(p.resolve(strict=True)) for p in args.fa4_pythonpath],
                   fa4_sources={str(p.relative_to(fa4)):digest(p) for p in sorted((fa4/"flash_attn/cute").rglob("*.py"))})
     args.output.parent.mkdir(parents=True,exist_ok=True)
     with args.output.open("x") as stream:json.dump(record,stream,indent=2);stream.write("\n")

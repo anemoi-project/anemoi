@@ -1,9 +1,10 @@
 # Validated H200 BF16 profile. Install Torch 2.9.1 from the cu128 wheel index first.
-nvidia-cudnn-frontend==1.35.1
-nvidia-cutlass-dsl[cu12]==4.9.1
+# Install nvidia-cudnn-frontend==1.35.1 separately with --no-deps: its metadata
+# requests the cu13 extra, while this tested build deliberately uses CUDA12.
+nvidia-cutlass-dsl==4.9.1
 apache-tvm-ffi==0.1.11
 cuda-bindings==13.5.1
-quack-kernels==0.5.3
-torch-c-dlpack-ext==0.1.5
+# install_hopper.sh isolates quack0.5.3/dlpack0.1.5 with --no-deps. quack's
+# published dependency pins an older development DSL, incompatible with BSA.
 einops==0.8.0
 ninja==1.11.1.4
