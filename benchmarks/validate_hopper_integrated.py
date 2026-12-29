@@ -40,11 +40,15 @@ def main():
                 captured["route"]=(route.block_ids.clone(),route.fp16_counts.clone())
                 return route
             reference_route=None
-            for backend,pw,stage,mainloop in (("legacy",0,1,"owned"),("hopper_native",0,1,"owned"),
-                                            ("hopper_native",1,2,"owned"),("hopper_native",0,1,"cudnn")):
+            for backend,pw,stage,mainloop,ctas,prefix_backend in (
+                    ("legacy",0,1,"owned",3,"flash"),("hopper_native",0,1,"owned",3,"flash"),
+                    ("hopper_native",1,2,"owned",3,"flash"),("hopper_native",0,1,"cudnn",3,"flash"),
+                    ("hopper_native",0,1,"owned",4,"flash"),("hopper_native",0,1,"owned",3,"cudnn")):
                 with patch.dict(os.environ,{"ANEMOI_SPARSE_BACKEND":backend,"ANEMOI_FP16_PREPARATION":"native",
                                             "ANEMOI_HOPPER_PRODUCER_WARPS":str(pw),"ANEMOI_HOPPER_STAGES":str(stage),
-                                            "ANEMOI_HOPPER_MAINLOOP":mainloop}), \
+                                            "ANEMOI_HOPPER_MAINLOOP":mainloop,"ANEMOI_HOPPER_OVERLAP":"0",
+                                            "ANEMOI_HOPPER_INLINE_CTA_TARGET":str(ctas),
+                                            "ANEMOI_PREFIX_SDPA_BACKEND":prefix_backend}), \
                      patch.object(executor,"_route_sm89_probability",side_effect=capture):
                     out=executor.execute_ragged_attention(*inputs,prefix_tokens=prefix,video_shape=(1,24,42),layer=0,
                         query_block_size=64,sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,
@@ -55,6 +59,7 @@ def main():
                 same_route=all(torch.equal(a,b) for a,b in zip(reference_route,captured["route"]))
                 difference=out.float()-expected
                 result={"prefix":prefix,"maxpool_weight":weight,"backend":backend,"mainloop":mainloop,"producer_warps":pw,"stages":stage,
+                        "inline_cta_target":ctas,"prefix_backend":prefix_backend,
                         "route_ids_counts_bitwise_equal":same_route,"output_dtype":str(out.dtype),
                         "fp32_output_pass":torch.allclose(out.float(),expected,atol=.08,rtol=.02),
                         "relative_l2":(difference.norm()/expected.norm().clamp_min(1e-12)).item(),"max_abs":difference.abs().max().item()}

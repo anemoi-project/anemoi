@@ -81,6 +81,7 @@ def main():
     record["resource_fields"]=["registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
                                "local_bytes_per_thread","threads_per_cta","estimated_resident_ctas"]
     record["compiled_resources"].update({f"overlap_stages{s}":torch.ops.draftattn_hopper_native.resources(q,s,1,True) for s in (2,3)})
+    record["compiled_resources"].update({f"inline_cta4_stages{s}":torch.ops.draftattn_hopper_native.resources(q,s,0,False,4) for s in (1,2,3)})
     if args.legacy_binary:
         torch.ops.load_library(str(args.legacy_binary.resolve()))
         record["legacy_binary"]={"path":str(args.legacy_binary),"sha256":file_hash(args.legacy_binary)}

@@ -59,6 +59,7 @@ def main():
     parser.add_argument("--repeats",type=int,default=9)
     parser.add_argument("--profile-repeats",type=int,default=1)
     parser.add_argument("--nsys",action="store_true")
+    parser.add_argument("--candidates",nargs="+",help="explicit subset of complete-Attention candidates; Dense controls are retained")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa import executor
@@ -79,11 +80,19 @@ def main():
             "C1_bf16_producer1_stage2":("hopper_native","owned",1,2,False),
             "C1_bf16_overlap_stage2":("hopper_native","owned",1,2,True),
             "cuDNN_bf16_same_peripherals":("hopper_native","cudnn",0,1,False)}
+    groups["C1_bf16_inline_cta4_stage1"]=("hopper_native","owned",0,1,False)
+    groups["C1_bf16_inline_stage1_cudnn_prefix"]=("hopper_native","owned",0,1,False)
+    if args.candidates:
+        unknown=set(args.candidates)-groups.keys()
+        if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
+        groups={name:groups[name] for name in args.candidates}
     def run(group):
         backend,mainloop,pw,stage,overlap=groups[group]
         os.environ.update(ANEMOI_SPARSE_BACKEND=backend,ANEMOI_FP16_PREPARATION="native",
                           ANEMOI_HOPPER_MAINLOOP=mainloop,ANEMOI_HOPPER_PRODUCER_WARPS=str(pw),ANEMOI_HOPPER_STAGES=str(stage),
-                          ANEMOI_HOPPER_ORDER="0",ANEMOI_HOPPER_OVERLAP="1" if overlap else "0")
+                          ANEMOI_HOPPER_ORDER="0",ANEMOI_HOPPER_OVERLAP="1" if overlap else "0",
+                          ANEMOI_HOPPER_INLINE_CTA_TARGET="4" if "cta4" in group else "3",
+                          ANEMOI_PREFIX_SDPA_BACKEND="cudnn" if group.endswith("cudnn_prefix") else "flash")
         return executor.execute_ragged_attention(*inputs,**options)
     calls={name:(lambda name=name:run(name)) for name in groups}
     record={"scope":"complete Attention from actual raw H3 BF16 inputs to BSHD output; not generation",
@@ -91,6 +100,10 @@ def main():
             "shape":list(inputs[0].shape),"input_dtype":"BF16","options":options,
             "occupancy_before":before,"provenance":provenance(ROOT),"first_call":{},"sampled_fp32_reference":{},
             "route_matches_capture":{},"backend_rejections":{}}
+    record["candidate_configuration"]={name:dict(backend=backend,mainloop=mainloop,producer_warps=pw,
+        stages=stage,overlap=overlap,inline_cta_target=4 if "cta4" in name else 3,
+        prefix_backend="cudnn" if name.endswith("cudnn_prefix") else "flash")
+        for name,(backend,mainloop,pw,stage,overlap) in groups.items()}
     route_fn=executor._route_sm89_probability
     captured={}
     def route_gate(*a,**kw):
