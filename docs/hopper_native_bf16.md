@@ -2,8 +2,10 @@
 
 This phase preserves `sm90_original_kernel_port.md` as the FP16 baseline. It
 implements an owned WGMMA/TMA forward in
-`csrc/attention/cuda/sm90/hopper_native_bf16.cu`. Compilation and GPU gates are
-pending at the initial source commit; code presence is not validation.
+`csrc/attention/cuda/sm90/hopper_native_bf16.cu`. The first SM90a build passed144 mathematical GPU configurations and six
+dynamic-graph/two-stream configurations. The owned executor is now integrated
+with BF16 fused packing/pooling and output assembly. Full Attention GPU tests
+and a real-input replay pass; Hopper H3 generation is not yet admitted.
 
 The first implementation uses one producer warpgroup (24 registers/thread) and
 one consumer warpgroup (232-register allocation limit). Only one producer lane
@@ -48,5 +50,73 @@ for the owned native operator.
 
 FA3/FA4 source candidate commit:
 `928cdea0aaa96ea99a366109cc64d4207a69b84d`. Server raw-content access failed;
-a filtered Git transport checkout is being attempted. A missing source file
-must remain unaudited rather than guessed from current documentation.
+a filtered Git transport checkout succeeded. The actual SM90 forward, sparse
+producer/consumer, configuration and interface sources were inspected.
+`benchmarks/patches/fa4_sm90_constexpr_v_bounds.patch` records an isolated
+compile-time guard correction required by the installed CuTe DSL4.9.1. The
+original source remains unchanged in its separate pinned checkout.
+
+
+The first real-input screen was negative: with7 of56 real layer25 heads and
+production Q/KV lengths, C1 best23.20ms versus cuDNN10.55ms/FastVideo10.99ms,
+including their mandatory GPU Prefix-ABI preparation. The GPU had an unrelated
+129.9GB job at100% compute utilization; these exploratory numbers cannot be
+formal performance conclusions. The captured FP16 values round-trip through
+BF16 exactly, but original model input dtype was not captured and is not proven.
+The replay group explicitly uses BF16 operands and unchanged captured routes.
+
+The compact-producer experiment adds160-thread CTAs (one producer warp and a
+128-thread aligned consumer warpgroup), without partial-warpgroup setmaxnreg.
+The256-thread version remains selectable. `resources` reports compiler function
+attributes and CUDA occupancy estimates, never measured hardware utilization.
+The shared allocator was read: its1024-aligned base and Tile sizes already
+satisfy alignment. Removing a redundant trailing1024-byte reserve permits the
+D128/Stages3 layout to fit two CTAs by shared-memory capacity. Actual register
+and occupancy results and performance still require each build's receipt.
+
+## Real-input results and rejected overlap
+
+The update11/layer25 diagnostic captured original BF16 BSHD inputs and verified
+the historical fused packing bitwise at the actual Sparse execution point.
+The 10.12GB artifact stays on H200 at
+`h3/real_raw_layer25_v1/real_sparse_layer25.pt`, SHA256
+`cf9df966aedb5aa48e1a0d719f6cb07b2612cc25a449d69f230f2a2225e478b0`.
+This was one forward from the admitted update10 state, with zero scheduler
+updates. It is not a generated video or a generation timing result.
+
+`evidence/hopper_native_9c4f4fb/real_attention_layer25.json` measures the full
+Attention on those raw BF16 inputs, including the unchanged router and all
+preparation/assembly. Nine alternating samples gave median119.632ms for B0
+(BF16 input, FP16 inner),81.131ms for the owned inline Stage1 kernel,90.389ms
+for producer1/Stage2 and74.466ms for BF16 cuDNN with the same peripherals.
+Full Dense BF16 Torch Flash was1034.841ms and Torch cuDNN667.335ms. Thus the
+owned same-card BF16 Attention speedup was8.2254x versus the faster Dense
+control. The B0-to-owned ratio is not a same-arithmetic kernel comparison.
+These H200 observations do not establish H100 performance or a matched BF16
+RTX5090 comparison. GPU0 was free of other compute jobs; changing clocks and
+the other GPU's load still require recording and repeat measurements.
+
+Pooling and route IDs/Counts remain bitwise equal to the original traversal.
+The full integration gate passed48 Prefix/pooling/backend configurations;
+the BF16 peripheral gate passed48 cases without any low-bit payloads.
+Layer25 Counts span43..268 (mean108.5999), with no Prefix-only rows or >512
+rows. Do not assign a different layer's1735-block tail to this capture.
+
+Commit2f7dbae adds actual asynchronous QK(i)/PV(i-1)/Softmax(i) overlap with
+independent release frontiers, using FA3's SM90 mainloop as reference. It passed
+96 mathematical cases, eight edges and four Graph/two-stream configurations.
+It is rejected as the default: in
+`evidence/hopper_native_0e58331/frozen_layer25_h56.json`,15 interleaved full
+56-head samples gave53.815ms inline Stage1,60.007ms producer1/Stage2,
+78.409ms overlap/Stage2 and138.453ms overlap/Stage3. cuDNN with mandatory
+dynamic Prefix-ABI conversion was43.181ms, FastVideo51.785ms. These are frozen
+backend spans, not complete Attention times. No hardware-counter explanation
+is claimed: Nsight Compute is unavailable with ERR_NVGPUCTRPERM.
+
+The full-Attention Torch profile identifies a Dense Prefix Flash component
+around17ms and the native inline mainloop around49.7ms. Kernel sums are not
+the critical-path time. The next isolated comparisons are register-budget CTA
+target3 versus4 and Flash versus cuDNN Dense Prefix with the owned mainloop
+unchanged. Neither candidate is a validated optimization until its numerical
+gate and complete Attention measurement pass. Historical H3 pilot regression
+(607.114s E0c versus632.675s cuDNN E3) remains unresolved at generation level.
