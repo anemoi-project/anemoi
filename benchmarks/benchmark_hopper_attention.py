@@ -75,24 +75,33 @@ def main():
     options=dict(prefix_tokens=prefix,video_shape=tuple(payload["video_shape"]),layer=0,query_block_size=64,
                  sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,prefix_kv_precision="fp16",
                  prefix_query_precision="fp16",maxpool_weight=.2)
-    groups={"B0_bf16_input_fp16_inner":("legacy","owned",0,1,False),
-            "C1_bf16_inline_stage1":("hopper_native","owned",0,1,False),
-            "C1_bf16_producer1_stage2":("hopper_native","owned",1,2,False),
-            "C1_bf16_overlap_stage2":("hopper_native","owned",1,2,True),
-            "cuDNN_bf16_same_peripherals":("hopper_native","cudnn",0,1,False)}
-    groups["C1_bf16_inline_cta4_stage1"]=("hopper_native","owned",0,1,False)
-    groups["C1_bf16_inline_stage1_cudnn_prefix"]=("hopper_native","owned",0,1,False)
+    base=dict(backend="hopper_native",mainloop="owned",producer_warps=0,stages=1,
+              overlap=False,inline_cta_target=3,index_prefetch=False,overlap_variant=0,prefix_backend="flash")
+    def candidate(**overrides):return {**base,**overrides}
+    groups={"B0_bf16_input_fp16_inner":candidate(backend="legacy"),
+            "C1_bf16_inline_stage1":candidate(),
+            "C1_bf16_producer1_stage2":candidate(producer_warps=1,stages=2),
+            "C1_bf16_overlap_stage2":candidate(producer_warps=1,stages=2,overlap=True),
+            "cuDNN_bf16_same_peripherals":candidate(mainloop="cudnn"),
+            "C1_bf16_inline_cta4_stage1":candidate(inline_cta_target=4),
+            "C1_bf16_inline_stage1_cudnn_prefix":candidate(prefix_backend="cudnn"),
+            "C1_bf16_index_prefetch_stage1":candidate(index_prefetch=True),
+            "C1_bf16_early_rescale_stage2":candidate(producer_warps=1,stages=2,overlap=True,overlap_variant=1),
+            "C1_bf16_inline_overlap_k1v2":candidate(stages=2,overlap=True,overlap_variant=2)}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
         groups={name:groups[name] for name in args.candidates}
     def run(group):
-        backend,mainloop,pw,stage,overlap=groups[group]
-        os.environ.update(ANEMOI_SPARSE_BACKEND=backend,ANEMOI_FP16_PREPARATION="native",
-                          ANEMOI_HOPPER_MAINLOOP=mainloop,ANEMOI_HOPPER_PRODUCER_WARPS=str(pw),ANEMOI_HOPPER_STAGES=str(stage),
-                          ANEMOI_HOPPER_ORDER="0",ANEMOI_HOPPER_OVERLAP="1" if overlap else "0",
-                          ANEMOI_HOPPER_INLINE_CTA_TARGET="4" if "cta4" in group else "3",
-                          ANEMOI_PREFIX_SDPA_BACKEND="cudnn" if group.endswith("cudnn_prefix") else "flash")
+        config=groups[group]
+        os.environ.update(ANEMOI_SPARSE_BACKEND=config["backend"],ANEMOI_FP16_PREPARATION="native",
+                          ANEMOI_HOPPER_MAINLOOP=config["mainloop"],ANEMOI_HOPPER_PRODUCER_WARPS=str(config["producer_warps"]),
+                          ANEMOI_HOPPER_STAGES=str(config["stages"]),ANEMOI_HOPPER_ORDER="0",
+                          ANEMOI_HOPPER_OVERLAP="1" if config["overlap"] else "0",
+                          ANEMOI_HOPPER_INLINE_CTA_TARGET=str(config["inline_cta_target"]),
+                          ANEMOI_HOPPER_INDEX_PREFETCH="1" if config["index_prefetch"] else "0",
+                          ANEMOI_HOPPER_OVERLAP_VARIANT=str(config["overlap_variant"]),
+                          ANEMOI_PREFIX_SDPA_BACKEND=config["prefix_backend"])
         return executor.execute_ragged_attention(*inputs,**options)
     calls={name:(lambda name=name:run(name)) for name in groups}
     record={"scope":"complete Attention from actual raw H3 BF16 inputs to BSHD output; not generation",
@@ -100,10 +109,7 @@ def main():
             "shape":list(inputs[0].shape),"input_dtype":"BF16","options":options,
             "occupancy_before":before,"provenance":provenance(ROOT),"first_call":{},"sampled_fp32_reference":{},
             "route_matches_capture":{},"backend_rejections":{}}
-    record["candidate_configuration"]={name:dict(backend=backend,mainloop=mainloop,producer_warps=pw,
-        stages=stage,overlap=overlap,inline_cta_target=4 if "cta4" in name else 3,
-        prefix_backend="cudnn" if name.endswith("cudnn_prefix") else "flash")
-        for name,(backend,mainloop,pw,stage,overlap) in groups.items()}
+    record["candidate_configuration"]=groups
     route_fn=executor._route_sm89_probability
     captured={}
     def route_gate(*a,**kw):
@@ -143,7 +149,7 @@ def main():
     best_dense=min(dense_times,key=dense_times.get)
     record["dense_denominator"]=best_dense
     record["bf16_same_card_attention_speedups"]={k:dense_times[best_dense]/v["median_event_span_ms"]
-        for k,v in record["timings"].items() if k in groups and groups[k][0]=="hopper_native"}
+        for k,v in record["timings"].items() if k in groups and groups[k]["backend"]=="hopper_native"}
     record["dtype_note"]="B0 consumes BF16 model inputs but packs/executes FP16 internally. C1/cuDNN BF16 groups keep BF16 operands. Do not call their ratio pure same-arithmetic kernel optimization."
     if args.nsys:
         torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStart()
