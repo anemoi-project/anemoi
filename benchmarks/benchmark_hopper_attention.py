@@ -135,6 +135,11 @@ def main():
         if groups[source]["backend"]=="hopper_native":
             groups[source+"_retained_scatter_router"]={**groups[source],"router":"retained_scatter"}
             groups[source+"_warp_pack_router"]={**groups[source],"router":"retained_scatter_warp_pack"}
+    # Same pipeline and binary as each control; only the experimental Ragged
+    # score-mask implementation changes. Never select it through a default.
+    for source in tuple(groups):
+        if groups[source]["mainloop"]=="owned" and groups[source]["overlap_variant"]==4:
+            groups[source+"_mask_limit"]={**groups[source],"overlap_variant":11}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
