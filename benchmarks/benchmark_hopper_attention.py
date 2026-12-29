@@ -136,7 +136,9 @@ def main():
     for call in calls.values():
         for _ in range(2):out=call();del out
     record["timings"]=alternating(calls,args.repeats)
-    record["profiles"]=kernel_profiles(calls,args.profile_repeats) if args.profile_repeats else {}
+    # Nsight Systems and torch.profiler cannot both own a CUPTI subscriber.
+    record["profiles"]=kernel_profiles(calls,args.profile_repeats) if args.profile_repeats and not args.nsys else {}
+    record["torch_profile_note"]="disabled under Nsight Systems to avoid competing CUPTI subscribers" if args.nsys else "separate Torch profiling pass"
     dense_times={k:v["median_event_span_ms"] for k,v in record["timings"].items() if k.startswith("Dense_")}
     best_dense=min(dense_times,key=dense_times.get)
     record["dense_denominator"]=best_dense

@@ -128,7 +128,8 @@ def main():
     for call in calls.values():
         for _ in range(2):result=call();del result
     record["alternating_backend_spans"]=alternating(calls,args.repeats)
-    record["gpu_kernel_profiles"]=kernel_profiles(calls,args.profile_repeats)
+    record["gpu_kernel_profiles"]=kernel_profiles(calls,args.profile_repeats) if args.profile_repeats and not args.nsys else {}
+    record["torch_profile_note"]="disabled under Nsight Systems to avoid competing CUPTI subscribers" if args.nsys else "separate Torch profiling pass"
     if args.nsys:
         torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStart()
         for name,call in calls.items():
