@@ -60,9 +60,16 @@ def main():
     parser.add_argument("--profile-repeats",type=int,default=1)
     parser.add_argument("--phase-repeats",type=int,default=0,help="separate interleaved component-event pass; under --nsys bounds capture to this pass")
     parser.add_argument("--nsys",action="store_true")
+    parser.add_argument("--fa4-prefix-root",type=Path)
     parser.add_argument("--candidates",nargs="+",help="explicit subset of complete-Attention candidates; Dense controls are retained")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
+    fa4_prefix_source=None
+    if args.fa4_prefix_root:
+        os.environ["ANEMOI_FA4_PREFIX_ROOT"]=str(args.fa4_prefix_root.resolve(strict=True))
+        from anemoi.layers.attention.mpa.backends.fa4_hopper_prefix import load_prefix_fa4,prefix_fa4_provenance
+        load_prefix_fa4(os.environ["ANEMOI_FA4_PREFIX_ROOT"])
+        fa4_prefix_source=prefix_fa4_provenance()
     from anemoi.layers.attention.mpa import executor
     from anemoi.layers.attention.mpa.backends.native_sparse import lower_explicit_metadata
     torch.backends.cuda.matmul.allow_tf32=False
@@ -102,6 +109,10 @@ def main():
     for source in ("C1_bf16_uniform_overlap_prefetch","cuDNN_bf16_same_peripherals",
                    "C1_bf16_uniform_overlap_prefetch_vector_prepare","cuDNN_bf16_same_peripherals_vector_prepare"):
         groups[source+"_defer_prefix"]={**groups[source],"prefix_schedule":"after_prepare"}
+    if args.fa4_prefix_root:
+        for source in ("C1_bf16_uniform_overlap_prefetch","cuDNN_bf16_same_peripherals",
+                       "C1_bf16_uniform_overlap_prefetch_vector_prepare","cuDNN_bf16_same_peripherals_vector_prepare"):
+            groups[source+"_fa4_prefix"]={**groups[source],"prefix_backend":"fa4"}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
@@ -123,6 +134,7 @@ def main():
             "shape":list(inputs[0].shape),"input_dtype":"BF16","options":options,
             "occupancy_before":before,"provenance":provenance(ROOT),"first_call":{},"sampled_fp32_reference":{},
             "route_matches_capture":{},"backend_rejections":{}}
+    record["fa4_prefix_source"]=fa4_prefix_source
     record["candidate_configuration"]=groups
     route_fn=executor._route_sm89_probability
     captured={}

@@ -622,8 +622,12 @@ def _dense_prefix_sdpa(
 ) -> torch.Tensor:
     """Match Sol-H3's original-dtype dense prefix-query overwrite."""
     mode = os.environ.get("ANEMOI_PREFIX_SDPA_BACKEND", "default")
-    if mode not in ("default", "flash", "cudnn"):
-        raise ValueError("ANEMOI_PREFIX_SDPA_BACKEND must be default, flash or cudnn")
+    if mode not in ("default", "flash", "cudnn", "fa4"):
+        raise ValueError("ANEMOI_PREFIX_SDPA_BACKEND must be default, flash, cudnn or fa4")
+
+    if mode=="fa4":
+        from .backends.fa4_hopper_prefix import fa4_hopper_dense_prefix
+        return fa4_hopper_dense_prefix(query_bshd,key_bshd,value_bshd)
 
     def call():
         return F.scaled_dot_product_attention(
