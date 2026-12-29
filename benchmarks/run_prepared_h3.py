@@ -182,9 +182,10 @@ def main():
         native_attribute="cudnn_sparse_attention" if native_is_cudnn else "hopper_native_attention"
         native_module = importlib.import_module("anemoi.layers.attention.mpa.backends."+
                                                ("native_sparse" if native_is_cudnn else "hopper_native"))
+        record["actual_sparse_mainloop"]="cudnn" if native_is_cudnn else "owned_hopper"
         original_native = getattr(native_module,native_attribute)
         record["native_sparse_calls"] = 0
-        if args.diagnose_first_use and receipt["backend"]=="cudnn":
+        if args.diagnose_first_use and native_is_cudnn:
             original_lower = native_module.lower_explicit_metadata
             record["metadata_calls"] = 0
 
