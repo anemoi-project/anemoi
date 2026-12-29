@@ -70,6 +70,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment", type=Path, required=True)
     parser.add_argument("--check-dependencies-only", action="store_true")
+    parser.add_argument("--profile-native-call", type=int, default=0)
     args = parser.parse_args()
     output = args.experiment.resolve(strict=True)
     receipt = json.loads((output / "native_preparation_receipt.json").read_text())
@@ -127,6 +128,37 @@ def main():
     record["status"] = "RUNNING_NOT_YET_GPU_ADMITTED"
     write_status(output, record)
     started = time.perf_counter()
+    native_module, original_native = None, None
+    if receipt["backend"] == "cudnn":
+        native_module = importlib.import_module("anemoi.layers.attention.mpa.backends.native_sparse")
+        original_native = native_module.cudnn_sparse_attention
+        record["native_sparse_calls"] = 0
+
+        def tracked_native(*operands, **keywords):
+            record["native_sparse_calls"] += 1
+            capture = record["native_sparse_calls"] == args.profile_native_call
+            if capture:
+                torch.cuda.synchronize()
+                torch.cuda.cudart().cudaProfilerStart()
+                torch.cuda.nvtx.range_push("H3_native_cudnn_sparse_backend_call")
+            try:
+                result = original_native(*operands, **keywords)
+                if capture:
+                    torch.cuda.synchronize()
+                    record["profiled_native_call"] = {
+                        "ordinal": args.profile_native_call, "query_shape": list(operands[0].shape),
+                        "key_shape": list(operands[1].shape), "dtype": str(operands[0].dtype),
+                        "scope": "one actual H3 video sparse backend call after warm JIT; no preparation/router/assembly",
+                    }
+                return result
+            finally:
+                if capture:
+                    torch.cuda.nvtx.range_pop()
+                    torch.cuda.cudart().cudaProfilerStop()
+
+        native_module.cudnn_sparse_attention = tracked_native
+    elif args.profile_native_call:
+        raise ValueError("native-call profiling requires the cuDNN arm")
     sys.argv = [str(source / "run_experiment.py"), str(source), str(output)]
     try:
         from diffusers.models.attention_dispatch import attention_backend
@@ -136,11 +168,17 @@ def main():
                 raise RuntimeError("Dense SDPA backend was not pinned exclusively to Flash")
             runpy.run_path(str(source / "run_experiment.py"), run_name="__main__")
         torch.cuda.synchronize()
+        if receipt["backend"] == "cudnn" and not record["native_sparse_calls"]:
+            raise RuntimeError("cuDNN arm completed without a native sparse call")
+        if args.profile_native_call and "profiled_native_call" not in record:
+            raise RuntimeError("requested native sparse profile was never captured")
         record["status"] = "COMPLETED_REQUIRE_PROFILE_AND_QUALITY_AUDIT"
     except BaseException as error:
         record.update(status="FAILED", error_type=type(error).__name__, error=str(error)[:2000])
         raise
     finally:
+        if original_native is not None:
+            native_module.cudnn_sparse_attention = original_native
         loaded_extensions = {}
         for name, module in list(sys.modules.items()):
             filename = getattr(module, "__file__", None)

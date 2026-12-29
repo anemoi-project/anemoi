@@ -25,6 +25,8 @@ def main():
     parser.add_argument("--preparation", choices=("legacy", "native"), required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--profile-native-call", type=int, default=0,
+                        help="capture one cuDNN backend call with the CUDA profiler API; exploratory timing only")
     args = parser.parse_args()
     output = args.output.resolve()
     runtime = args.runtime_source.resolve(strict=True)
@@ -79,6 +81,10 @@ def main():
         "env": environment,
         "requires_fresh_gpu_occupancy_and_memory_check": True,
     }
+    if args.profile_native_call:
+        if args.backend != "cudnn" or args.profile_native_call < 2:
+            raise ValueError("profile a warmed cuDNN call numbered >=2")
+        launch["argv"] += ["--profile-native-call", str(args.profile_native_call)]
     save(output / "native_launch.json", launch)
     source_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in source.iterdir() if path.is_file()}

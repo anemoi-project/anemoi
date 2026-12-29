@@ -14,6 +14,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment", type=Path, required=True)
     parser.add_argument("--supervise", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--nsys", type=Path, help="capture the explicitly requested native call in a new Nsight report")
     args = parser.parse_args()
     output = args.experiment.resolve(strict=True)
     launch = json.loads((output / "native_launch.json").read_text())
@@ -22,8 +23,11 @@ def main():
         with (output / "native_launch_claim.json").open("x") as claim:
             json.dump({"request_pid": os.getpid(), "time_unix": time.time()}, claim)
         with (output / "supervisor.log").open("x") as log:
+            command = [sys.executable, str(Path(__file__).resolve()), "--experiment", str(output), "--supervise"]
+            if args.nsys:
+                command += ["--nsys", str(args.nsys.resolve(strict=True))]
             child = subprocess.Popen(
-                [sys.executable, str(Path(__file__).resolve()), "--experiment", str(output), "--supervise"],
+                command,
                 cwd=output, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
@@ -42,8 +46,15 @@ def main():
         }, indent=2) + "\n")
         env = os.environ.copy()
         env.update(launch["env"])
+        command = launch["argv"]
+        if args.nsys:
+            if "--profile-native-call" not in command:
+                raise ValueError("Nsight launch requires an explicit warmed native-call capture")
+            command = [str(args.nsys), "profile", "--trace=cuda,nvtx", "--capture-range=cudaProfilerApi",
+                       "--capture-range-end=stop", "--output=" + str(output / "native_sparse"), *command]
+        (output / "executed_command.json").write_text(json.dumps(command, indent=2) + "\n")
         with (output / "model_run.log").open("x") as log:
-            child = subprocess.Popen(launch["argv"], env=env, stdout=log, stderr=subprocess.STDOUT, cwd=output)
+            child = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=output)
             (output / "worker_launcher.json").write_text(json.dumps({"torchrun_pid": child.pid}) + "\n")
             code = child.wait()
     except BaseException as error:
