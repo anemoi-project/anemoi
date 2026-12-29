@@ -46,6 +46,7 @@ def main():
         "uniform_prefetch":("hopper_native",0,2,"owned",3,"flash",4,True),
         "uniform_completion_prefetch":("hopper_native",0,2,"owned",3,"flash",5,True),
         "uniform_unit_rescale_prefetch":("hopper_native",0,2,"owned",3,"flash",6,True),
+        "uniform_mask_limit_prefetch":("hopper_native",0,2,"owned",3,"flash",11,True),
         "uniform_producer1_prefetch":("hopper_native",1,2,"owned",3,"flash",7,True),
     }
     if args.candidates:

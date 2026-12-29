@@ -18,6 +18,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--audit-specializations", action="store_true")
+    parser.add_argument("--audit-lean-components",type=Path,help="immutable source-copy directory for split lean-consumer gates")
     parser.add_argument("--dtype",choices=("fp16","bf16"),default="fp16")
     args = parser.parse_args()
     if args.output.exists():
@@ -28,6 +29,10 @@ def main():
     results = []
     factory=specialization_variants if args.audit_specializations else variants
     names=AUDIT_SPECIALIZATIONS if args.audit_specializations else ("full_tile_tma", "split2", "split4")
+    if args.audit_lean_components:
+        from sm90_cudnn_lean_audit import variants as lean_variants,COMPONENTS
+        def factory(*a):return lean_variants(*a,args.audit_lean_components)[0]
+        names=COMPONENTS
     for name in names:
         def call(q, k, v, m, valid, *, softmax_scale, allow_empty, name=name):
             return factory(q, k, v, m, valid, softmax_scale, allow_empty)[name]()

@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--profile-repeats",type=int,default=3)
     parser.add_argument("--external",action="store_true")
     parser.add_argument("--audit-cudnn-specializations",action="store_true",help="isolated source-feature ablations, no installed-source changes")
+    parser.add_argument("--audit-cudnn-lean-components",type=Path,help="immutable source-copy directory; separate lean Mask and conditional O-rescale")
     parser.add_argument("--fa4-root",type=Path)
     parser.add_argument("--fa4-block-mask",action="store_true",help="add isolated SM90 block-valid mask candidates")
     parser.add_argument("--fa4-register-budget",action="store_true",help="add blockmask candidates with legal full-WG MMA224/producer24 budgets")
@@ -154,6 +155,16 @@ def main():
             return operation()
         calls.update({name:(lambda operation=operation:audit_call(operation)) for name,operation in variants.items()})
         record["cudnn_source_feature_flags"]=AUDIT_SPECIALIZATIONS
+    if args.audit_cudnn_lean_components:
+        from sm90_cudnn_lean_audit import variants as lean_variants
+        lean_workspace=torch.empty_like(ids)
+        lean_metadata=ExplicitBlockMetadata(lean_workspace,counts)
+        lean_calls,lean_source=lean_variants(q,k,v,lean_metadata,valid,scale,bool(payload["allow_empty"]),args.audit_cudnn_lean_components)
+        def lean_call(operation):
+            materialize_explicit(ids,counts,prefix,lean_workspace)
+            return operation()
+        calls.update({name:(lambda operation=operation:lean_call(operation)) for name,operation in lean_calls.items()})
+        record["cudnn_lean_component_source"]=lean_source
     if args.fa4_root:
         try:
             fa4_root=args.fa4_root.resolve(strict=True)
