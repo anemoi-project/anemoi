@@ -21,6 +21,7 @@ def main():
         k.dynamicSharedMemory,k.localMemoryPerThread,k.blockX,k.gridX,k.gridY,k.gridZ
         from CUPTI_ACTIVITY_KIND_KERNEL k join StringIds s on s.id=k.demangledName
         where s.value like '%draftattn_hopper%' or s.value like '%BlockSparseAttnForwardSm90Blk64%'
+        or s.value like '%FlashAttentionForwardSm90%'
         order by k.start"""
     rows=[dict(zip(columns,row)) for row in connection.execute(query)]
     if not rows:raise RuntimeError("no expected owned/reference forward in bounded capture")

@@ -27,6 +27,7 @@ def main():
     if revision!="928cdea0aaa96ea99a366109cc64d4207a69b84d":raise RuntimeError("unreviewed FA4 source")
     record={"scope":"FA4 SM90 BF16 mathematical gate, not full Attention or generation",
             "source":str(root),"commit":revision,"source_sm90_sha256":file_hash(root/"flash_attn/cute/flash_fwd_sm90.py"),
+            "block_mask":args.block_mask,"source_mask_sha256":file_hash(root/"flash_attn/cute/mask.py"),
             "source_diff":subprocess.check_output(["git","-C",str(root),"diff","HEAD","--","flash_attn/cute/flash_fwd_sm90.py"],text=True),
             "occupancy_before":inventory(),"cases":[],"graph_stream":{},"pass":False}
     try:
@@ -45,6 +46,18 @@ def main():
                     print(json.dumps(result),flush=True)
                     if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
         if not args.smoke:
+            for d in (64,128):
+                values=list(bf16_fixture(65,d,.3,batch=2,video_blocks=4))
+                # Nonempty lists containing zero-valid blocks, distinct batch
+                # valid lengths, and fully masked rows are independent of a
+                # genuinely empty sparse list.
+                values[5][0].zero_();values[5][1,::2]=1;values[5][1,1::2]=0
+                expected,expected_lse=oracle(values)
+                for name,call in fa4_calls(root,*values,block_mask=args.block_mask).items():
+                    result={"dimension":d,"edge":"zero_valid_blocks","candidate":name,
+                            **errors(*call(),expected,expected_lse)}
+                    record["cases"].append(result)
+                    if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
             tag="blockmask_" if args.block_mask else ""
             for name in (f"C2_fa4_sm90_{tag}overlap",f"C2_fa4_sm90_{tag}serial"):
                 values=bf16_fixture(65,128,.071,video_blocks=4)
