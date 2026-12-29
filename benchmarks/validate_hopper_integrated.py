@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--candidates",nargs="+",help="explicit subset; baseline is always run for exact route comparison")
     parser.add_argument("--preparation",choices=("original","vector_fused"),default="original")
     parser.add_argument("--prefix-schedule",choices=("original","after_prepare"),default="original")
+    parser.add_argument("--prefix-backend",choices=("flash","cudnn","fa4"))
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa import executor
@@ -65,6 +66,7 @@ def main():
                 return route
             reference_route=None
             for name,(backend,pw,stage,mainloop,ctas,prefix_backend,variant,prefetch) in configurations.items():
+                if args.prefix_backend and backend=="hopper_native":prefix_backend=args.prefix_backend
                 with patch.dict(os.environ,{"ANEMOI_SPARSE_BACKEND":backend,"ANEMOI_FP16_PREPARATION":"native",
                                             "ANEMOI_HOPPER_PRODUCER_WARPS":str(pw),"ANEMOI_HOPPER_STAGES":str(stage),
                                             "ANEMOI_HOPPER_MAINLOOP":mainloop,"ANEMOI_HOPPER_OVERLAP":"1" if variant else "0",

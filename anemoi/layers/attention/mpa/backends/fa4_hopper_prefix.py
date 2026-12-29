@@ -49,7 +49,7 @@ def fa4_hopper_dense_prefix(query,key,value):
         raise RuntimeError("FA4 Hopper Prefix requires SM90; no fallback")
     if any(t.dtype!=torch.bfloat16 or t.device!=query.device for t in (query,key,value)):
         raise ValueError("explicit BF16 same-device Prefix operands required")
-    if query.ndim!=4 or key.ndim!=4 or value.shape!=key.shape or query.shape[2:]!=key.shape[2:]:
+    if query.ndim!=4 or key.ndim!=4 or value.shape!=key.shape or query.shape[2:]!=key.shape[2:] or query.size(0)!=key.size(0):
         raise ValueError("MHA BSHD Prefix operands required")
     fwd=load_prefix_fa4(os.environ["ANEMOI_FA4_PREFIX_ROOT"])
     # All original Keys, original scale, no sparse mask or dtype conversion.

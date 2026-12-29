@@ -111,7 +111,8 @@ def main():
         groups[source+"_defer_prefix"]={**groups[source],"prefix_schedule":"after_prepare"}
     if args.fa4_prefix_root:
         for source in ("C1_bf16_uniform_overlap_prefetch","cuDNN_bf16_same_peripherals",
-                       "C1_bf16_uniform_overlap_prefetch_vector_prepare","cuDNN_bf16_same_peripherals_vector_prepare"):
+                       "C1_bf16_uniform_overlap_prefetch_vector_prepare","cuDNN_bf16_same_peripherals_vector_prepare",
+                       "C1_bf16_uniform_overlap_prefetch_vector_prepare_defer_prefix","cuDNN_bf16_same_peripherals_vector_prepare_defer_prefix"):
             groups[source+"_fa4_prefix"]={**groups[source],"prefix_backend":"fa4"}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
