@@ -32,6 +32,11 @@ def inventory():
 
 def provenance(root):
     import cudnn.block_sparse_attention.api as api
+    # The Python DSL implementation is JIT input. Hash its sources as well as
+    # api.py; a package version alone cannot identify locally patched kernels.
+    cudnn_root=Path(api.__file__).resolve().parent
+    cudnn_sources={str(p.relative_to(cudnn_root)):file_hash(p)
+                   for p in sorted(cudnn_root.rglob("*.py"))}
     return {
         "gpu": torch.cuda.get_device_name(), "capability": list(torch.cuda.get_device_capability()),
         "source_root": str(root),
@@ -40,6 +45,7 @@ def provenance(root):
         "versions": {p: importlib.metadata.version(p) for p in (
             "nvidia-cudnn-frontend", "nvidia-cutlass-dsl", "triton", "numpy")},
         "cudnn_api": {"path": api.__file__, "sha256": file_hash(api.__file__)},
+        "cudnn_python_sources":cudnn_sources,
         "extensions": {str(p): file_hash(p) for p in (root / "anemoi/layers/attention/mpa").glob("*.so")},
         "source_files": {str(p.relative_to(root)): file_hash(p) for p in (
             root / "anemoi/layers/attention/mpa/executor.py",
