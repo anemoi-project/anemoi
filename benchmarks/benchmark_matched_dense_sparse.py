@@ -1,0 +1,237 @@
+"""Matched same-card Dense denominators, with CPU-generated hash-verified operands.
+
+Reports video-query kernel scope separately from complete Attention E2E. This is
+synthetic Attention, never a full-model or generation speedup measurement.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+import numpy as np
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from sparse_benchmark_utils import (alternating, file_hash, inventory, kernel_profiles,
+    legacy_explicit_call, one_call, provenance, sampled_reference)
+
+
+def deterministic_inputs(shape):
+    """Bounded CPU chunks, exact dyadic FP16 values; verify hashes across machines."""
+    tensors, hashes = [], []
+    for seed in (43001, 43002, 43003):
+        rng = np.random.Generator(np.random.PCG64(seed))
+        result = torch.empty(shape, device="cuda", dtype=torch.float16)
+        flat = result.view(-1)
+        digest = hashlib.sha256()
+        for start in range(0, flat.numel(), 8 * 1024**2):
+            size = min(8 * 1024**2, flat.numel() - start)
+            chunk = rng.integers(-128, 128, size=size, dtype=np.int16).astype(np.float16)
+            chunk *= np.float16(1 / 64)
+            digest.update(chunk.tobytes())
+            flat[start:start + size].copy_(torch.from_numpy(chunk))
+        tensors.append(result)
+        hashes.append(digest.hexdigest())
+    return tensors, hashes
+
+
+@contextmanager
+def select(group):
+    capability = torch.cuda.get_device_capability()
+    with patch.dict(os.environ, {
+        "ANEMOI_SPARSE_BACKEND": "cudnn" if group == "native" else "legacy",
+        "ANEMOI_FP16_PREPARATION": "legacy" if group == "E0c" else "native",
+        "ANEMOI_SM120_FP16_PREPARATION": "legacy" if group == "E0c" else "fused_max",
+    }):
+        if capability not in ((9, 0), (12, 0)):
+            raise RuntimeError("requires validated SM90/SM120 source and binary")
+        yield
+
+
+def dense_calls(query, key, value, scale):
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+    result = {}
+    for name, backend in (("torch_flash", SDPBackend.FLASH_ATTENTION), ("torch_cudnn", SDPBackend.CUDNN_ATTENTION)):
+        def call(backend=backend):
+            with sdpa_kernel(backend):
+                return torch.nn.functional.scaled_dot_product_attention(query, key, value, scale=scale)
+        result[name] = call
+    return result
+
+
+def validate_dense(output, query, key, value, scale):
+    cases = []
+    for head in sorted({0, query.size(1) - 1}):
+        indices = torch.tensor([0, query.size(2) // 2, query.size(2) - 1], device=query.device)
+        logits = query[0, head, indices].float() @ key[0, head].float().T * scale
+        reference = logits.softmax(-1) @ value[0, head].float()
+        actual = output[0, head, indices].float()
+        cases.append({"head": head, "max_abs": (actual - reference).abs().max().item(),
+                      "pass": torch.allclose(actual, reference, atol=.01, rtol=.02)})
+    if not all(c["pass"] for c in cases):
+        raise AssertionError(json.dumps(cases))
+    return cases
+
+
+def route_digest(route):
+    ids = route.block_ids.cpu().numpy()
+    counts = route.fp16_counts.cpu().numpy()
+    digest = hashlib.sha256(counts.tobytes())
+    for row, count in zip(ids.reshape(-1, ids.shape[-1]), counts.flat):
+        digest.update(row[:int(count)].tobytes())
+    return digest.hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--frames", type=int, default=107)
+    parser.add_argument("--heads", type=int, default=56)
+    parser.add_argument("--prefix", type=int, default=1415)
+    parser.add_argument("--repeats", type=int, default=9)
+    parser.add_argument("--profile-repeats", type=int, default=3)
+    parser.add_argument("--nsys", action="store_true")
+    parser.add_argument("--profile-attention", action="store_true")
+    args = parser.parse_args()
+    if args.output.exists():
+        raise FileExistsError(args.output)
+    from anemoi.layers.attention.mpa import executor
+    from anemoi.layers.attention.mpa.backends import native_sparse
+    torch.backends.cuda.matmul.allow_tf32 = False
+    shape = (1, args.frames * 24 * 42 + args.prefix, args.heads, 128)
+    record = {"scope": "matched synthetic FP16 Attention, not H3 generation",
+              "occupancy_before": inventory(), "shape": list(shape),
+              "video_shape": [args.frames, 24, 42], "prefix": args.prefix,
+              "dtype": "FP16 raw, prepared, Dense and Sparse; no casts",
+              "input_recipe": "NumPy PCG64 seeds43001/2/3, int16[-128,128)/64, CPU chunks8Mi elements",
+              "density": .05, "maxpool_weight": .2, "scale": 128 ** -.5,
+              "script_sha256": file_hash(__file__)}
+    inputs, record["input_sha256"] = deterministic_inputs(shape)
+    record.update(provenance(ROOT))
+    options = dict(prefix_tokens=args.prefix, video_shape=(args.frames, 24, 42), layer=0,
+                   query_block_size=64, sparsity_ratio=.95,
+                   nvfp4_ratio=0., int8_ratio=0., fp16_ratio=1.,
+                   prefix_kv_precision="fp16", prefix_query_precision="fp16", maxpool_weight=.2)
+
+    def execute(group):
+        with select(group):
+            return executor.execute_ragged_attention(*inputs, **options)
+
+    captured = {}
+    router_name = "_route_sm89_probability" if torch.cuda.get_device_capability() == (9, 0) else "_route_sm120_probability"
+    router = getattr(executor, router_name)
+    native = native_sparse.cudnn_sparse_attention
+
+    def capture_route(*a, **kw):
+        route = router(*a, **kw)
+        captured["route"] = route
+        return route
+
+    def capture_operands(q, k, v, metadata, valid, **kw):
+        captured["operands"] = q, k, v, metadata, valid, kw
+        return native(q, k, v, metadata, valid, **kw)
+
+    with patch.object(executor, router_name, capture_route), patch.object(native_sparse, "cudnn_sparse_attention", capture_operands):
+        baseline, cold = one_call(lambda: execute("native"))
+    record["first_native_complete_attention"] = cold
+    frozen = captured["route"]
+    record["frozen_route_sha256"] = route_digest(frozen)
+    q, k, v, metadata, valid, kw = captured["operands"]
+    scale = kw["softmax_scale"]
+    record["packed_shapes"] = {"query": list(q.shape), "key": list(k.shape)}
+    record["metadata_bytes"] = metadata.indices.nbytes + metadata.counts.nbytes
+    record["counts_min_mean_max"] = [metadata.counts.min().item(), metadata.counts.float().mean().item(), metadata.counts.max().item()]
+    record["route_checks"] = {}
+
+    def check_route(*a, **kw):
+        route = router(*a, **kw)
+        if not (torch.equal(route.fp16_counts, frozen.fp16_counts) and torch.equal(route.block_ids, frozen.block_ids)):
+            raise AssertionError("preparation changed frozen IDs/counts")
+        return route
+
+    groups = ["E0c", "retained", "native"]
+    for group in groups:
+        with patch.object(executor, router_name, check_route):
+            output = execute(group)
+        record["route_checks"][group] = {
+            "ids_counts_bitwise_equal": True,
+            "output_max_abs_vs_native": (output.float() - baseline.float()).abs().max().item()}
+        del output
+    del baseline
+    print(json.dumps({"stage": "inputs_routes_ready", "input_sha256": record["input_sha256"],
+                      "route": record["frozen_route_sha256"]}), flush=True)
+
+    # Dense reads every real KV, not the Sparse mask. Raw BSHD -> BHSD is a view.
+    full_q, full_k, full_v = [x.transpose(1, 2) for x in inputs]
+    video_dense = dense_calls(q, full_k, full_v, scale)
+    full_dense = dense_calls(full_q, full_k, full_v, scale)
+    dense_failures, dense_validations = {}, {}
+    for scope, calls, query in (("video", video_dense, q), ("attention", full_dense, full_q)):
+        for name in list(calls):
+            try:
+                output, _ = one_call(calls[name])
+                dense_validations[f"{scope}/{name}"] = validate_dense(output, query, full_k, full_v, scale)
+                del output
+            except (RuntimeError, torch.cuda.OutOfMemoryError) as error:
+                dense_failures[f"{scope}/{name}"] = str(error)
+                del calls[name]
+                torch.cuda.empty_cache()
+        if not calls:
+            raise RuntimeError(f"no validated efficient Dense implementation for {scope}")
+    record["dense_rejections"] = dense_failures
+    record["dense_sampled_fp32_reference"] = dense_validations
+    raw = {"E0c": legacy_explicit_call(q, k, v, metadata, valid, scale, math.ceil(args.prefix / 64)),
+           "native": lambda: native(q, k, v, metadata, valid, **kw)}
+    record["sparse_sampled_fp32_reference"] = {}
+    for name, call in raw.items():
+        output, lse = call()
+        record["sparse_sampled_fp32_reference"][name] = sampled_reference(q, k, v, metadata, valid, scale, output, lse)
+        del output, lse
+    backend_calls = {**{f"dense/{n}": c for n, c in video_dense.items()}, **raw}
+    attention_calls = {**{f"dense/{n}": c for n, c in full_dense.items()},
+                       **{g: (lambda g=g: execute(g)) for g in groups}}
+    for call in (*backend_calls.values(), *attention_calls.values()):
+        for _ in range(2):
+            result = call()
+            del result
+    record["backend_event_spans"] = alternating(backend_calls, args.repeats)
+    record["attention_e2e"] = alternating(attention_calls, args.repeats)
+    record["kernel_only_video_queries"] = kernel_profiles(backend_calls, args.profile_repeats)
+    if args.profile_attention:
+        record["attention_kernel_breakdown"] = kernel_profiles({g: attention_calls[g] for g in groups}, 1)
+    record["boundaries"] = {
+        "kernel_only_video_queries": "sum of actual GPU compute kernels in backend call, no packing/router/Prefix-query/assembly; Dense uses all valid KV",
+        "backend_event_spans": "backend launch/scheduling span, not pure mainloop",
+        "attention_e2e": "Dense entire original QKV attention; Sparse original packing/pooling/router/metadata/Prefix-query/assembly, synchronized current-stream event and host wall",
+        "route_comparison": "all Sparse arms bitwise checked against same frozen route; raw calls reuse exact same route; E2E includes original recomputation",
+        "quality": "small sampled FP32 references only, no generation claim",
+    }
+    if args.nsys:
+        torch.cuda.synchronize()
+        torch.cuda.cudart().cudaProfilerStart()
+        for name, call in backend_calls.items():
+            torch.cuda.nvtx.range_push(name)
+            result = call()
+            torch.cuda.nvtx.range_pop()
+            del result
+        torch.cuda.synchronize()
+        torch.cuda.cudart().cudaProfilerStop()
+    record["occupancy_after"] = inventory()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(record, indent=2) + "\n")
+    print(json.dumps({"attention_ms": {n: r["median_event_span_ms"] for n, r in record["attention_e2e"].items()},
+                      "kernel_ms": {n: r["median_gpu_compute_ms"] for n, r in record["kernel_only_video_queries"].items()},
+                      "dense_rejections": dense_failures}, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    with torch.inference_mode():
+        main()
