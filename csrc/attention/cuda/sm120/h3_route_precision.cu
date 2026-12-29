@@ -40,6 +40,9 @@
 #ifndef MPA_IMPLICIT_HIGH_PREFIX
 #define MPA_IMPLICIT_HIGH_PREFIX 0
 #endif
+#ifndef MPA_ROUTE_RETAINED_SCATTER
+#define MPA_ROUTE_RETAINED_SCATTER 0
+#endif
 
 namespace {
 
@@ -155,6 +158,30 @@ __global__ void scatter_precision_kernel(
     code = kLow;
   }
   precision_map[segment * segment_items + sorted_ids[linear]] = code;
+}
+
+// The stable global ranking is unchanged. Only retained ranks need random
+// writes after an ordered zero-fill of the precision map. This avoids reading
+// and scattering every rejected ID at low density; anchors still run afterward.
+__global__ void scatter_retained_precision_kernel(
+    const int* __restrict__ sorted_ids,
+    uint8_t* __restrict__ precision_map,
+    int retained_items,
+    int segment_items,
+    int high_end,
+    int middle_end,
+    int keep) {
+  const int64_t linear =
+      static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (linear >= retained_items) {
+    return;
+  }
+  const int segment = static_cast<int>(linear) / keep;
+  const int rank = static_cast<int>(linear) - segment * keep;
+  const int segment_offset = segment * segment_items;
+  const uint8_t code = rank < high_end ? kHigh :
+      (rank < middle_end ? kMiddle : kLow);
+  precision_map[segment_offset + sorted_ids[segment_offset + rank]] = code;
 }
 
 __global__ __launch_bounds__(kThreads) void apply_anchor_budget_kernel(
@@ -515,6 +542,22 @@ MPA_ROUTE_PRECISION_FUNCTION(
       key_bits,
       stream));
 
+#if MPA_ROUTE_RETAINED_SCATTER
+  C10_CUDA_CHECK(cudaMemsetAsync(
+      precision_map.data_ptr<uint8_t>(), 0,
+      static_cast<size_t>(total_items), stream));
+  const int64_t retained_items = segments_value * keep_value;
+  const int64_t retained_blocks = (retained_items + kThreads - 1) / kThreads;
+  scatter_retained_precision_kernel<<<
+      static_cast<unsigned int>(retained_blocks), kThreads, 0, stream>>>(
+      sort_values.Current(),
+      precision_map.data_ptr<uint8_t>(),
+      static_cast<int>(retained_items),
+      segment_items,
+      n16,
+      n16 + n8,
+      keep);
+#else
   scatter_precision_kernel<<<
       static_cast<unsigned int>(blocks), kThreads, 0, stream>>>(
       sort_values.Current(),
@@ -524,6 +567,7 @@ MPA_ROUTE_PRECISION_FUNCTION(
       n16,
       n16 + n8,
       keep);
+#endif
   C10_CUDA_KERNEL_LAUNCH_CHECK();
   if (anchors.has_value()) {
     const int low_begin = n4 ? n16 + n8 : (n8 ? n16 : 0);

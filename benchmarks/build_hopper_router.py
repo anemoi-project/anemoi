@@ -1,0 +1,59 @@
+"""Build the isolated retained-rank scatter candidate; never rebuild old binaries."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import torch
+from torch.utils.cpp_extension import load
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build-directory", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.output.exists():
+        raise FileExistsError(args.output)
+    if os.environ.get("TORCH_CUDA_ARCH_LIST") != "9.0a":
+        raise RuntimeError("explicit 9.0a target required")
+    args.build_directory.mkdir(parents=True, exist_ok=False)
+    snapshot = args.build_directory.resolve() / "source"
+    shutil.copytree(ROOT / "csrc", snapshot / "csrc")
+    source_root = snapshot / "csrc/attention/cuda"
+    sources = [source_root / name for name in (
+        "sm90/hopper_router.cu", "sm90/hopper_router_bindings.cpp")]
+    hashes = {str(p.relative_to(snapshot)): digest(p)
+              for p in (snapshot / "csrc").rglob("*") if p.is_file()}
+    source_hash = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+    library = load(
+        name="draftattn_hopper_router_" + source_hash[:12],
+        sources=[str(p) for p in sources],
+        extra_cflags=["-O3", "-std=c++17"],
+        extra_cuda_cflags=["-O3", "-std=c++17", "--use_fast_math", "-lineinfo", "-Xptxas=-v",
+                          "-U__CUDA_NO_HALF_OPERATORS__", "-U__CUDA_NO_HALF_CONVERSIONS__"],
+        build_directory=str(args.build_directory.resolve()), is_python_module=False, verbose=True)
+    record = dict(library=library, library_sha256=digest(library), architecture="sm_90a",
+                  source_hashes=hashes, torch=torch.__version__, torch_cuda=torch.version.cuda,
+                  commit=subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
+                  scope="original CUB ranking/anchors/row compaction; memset plus retained-rank scatter")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("x") as stream:
+        json.dump(record, stream, indent=2)
+        stream.write("\n")
+    print(json.dumps({k: v for k, v in record.items() if k != "source_hashes"}))
+
+
+if __name__ == "__main__":
+    main()

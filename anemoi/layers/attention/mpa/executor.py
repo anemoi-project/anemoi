@@ -225,7 +225,14 @@ def _route_sm89_probability(
         raise ValueError("anchors and anchor_ids must be enabled together")
     if anchors is not None and anchor_count > n8:
         raise ValueError("anchor_count exceeds the configured lowest-precision budget")
-    block_ids, low_counts, fp8_counts, fp16_counts = sm89_h3_route_precision(
+    route_operation = sm89_h3_route_precision
+    router_mode = os.environ.get("ANEMOI_HOPPER_ROUTER", "original")
+    if router_mode == "retained_scatter":
+        from .backends.hopper_router import retained_scatter_route
+        route_operation = retained_scatter_route
+    elif router_mode != "original":
+        raise ValueError(f"unknown Hopper Router {router_mode!r}; no fallback")
+    block_ids, low_counts, fp8_counts, fp16_counts = route_operation(
         probability,
         n16,
         n8,
