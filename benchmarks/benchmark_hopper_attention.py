@@ -58,6 +58,7 @@ def main():
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--repeats",type=int,default=9)
     parser.add_argument("--profile-repeats",type=int,default=1)
+    parser.add_argument("--phase-repeats",type=int,default=0,help="separate interleaved component-event pass; under --nsys bounds capture to this pass")
     parser.add_argument("--nsys",action="store_true")
     parser.add_argument("--candidates",nargs="+",help="explicit subset of complete-Attention candidates; Dense controls are retained")
     args=parser.parse_args()
@@ -156,7 +157,15 @@ def main():
     record["bf16_same_card_attention_speedups"]={k:dense_times[best_dense]/v["median_event_span_ms"]
         for k,v in record["timings"].items() if k in groups and groups[k]["backend"]=="hopper_native"}
     record["dtype_note"]="B0 consumes BF16 model inputs but packs/executes FP16 internally. C1/cuDNN BF16 groups keep BF16 operands. Do not call their ratio pure same-arithmetic kernel optimization."
-    if args.nsys:
+    if args.phase_repeats:
+        from attention_phase_profile import profile_attention_components
+        if args.nsys:
+            torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStart()
+        record["component_event_profile"]=profile_attention_components(
+            {name:call for name,call in calls.items() if name in groups},args.phase_repeats)
+        if args.nsys:
+            torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStop()
+    elif args.nsys:
         torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStart()
         for name,call in calls.items():
             torch.cuda.nvtx.range_push(name);out=call();torch.cuda.nvtx.range_pop();del out
