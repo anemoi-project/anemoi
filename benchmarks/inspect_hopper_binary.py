@@ -28,14 +28,14 @@ def main():
     if args.output.exists() or args.sass.exists():raise FileExistsError("refusing to replace instruction evidence")
     manifest=json.loads(args.manifest.read_text())
     library=Path(manifest["library"]).resolve(strict=True)
-    if manifest["architecture"]!="sm_90a" or digest(library)!=manifest["library_sha256"]:
-        raise RuntimeError("unverified SM90a library")
+    if manifest["architecture"] not in ("sm_90a","sm_90") or digest(library)!=manifest["library_sha256"]:
+        raise RuntimeError("unverified Hopper library")
     with args.sass.open("x") as stream:
         subprocess.run([str(args.cuobjdump),"--dump-sass",str(library)],stdout=stream,check=True)
     functions={};variants={};architectures=set();current=None;current_variants=None
     with args.sass.open() as stream:
         for line in stream:
-            arch=re.search(r"arch = (\S+)",line)
+            arch=re.search(r"(?:arch =|code for|\.target)\s+(sm_\d+a?)\b",line)
             if arch:architectures.add(arch[1])
             function=re.search(r"Function : (\S+)",line)
             if function:
@@ -46,7 +46,7 @@ def main():
                 current[instruction[1].split(".")[0]]+=1
                 current_variants[instruction[1]]+=1
     forwards={name:counts for name,counts in functions.items() if args.function_substring in name}
-    if architectures!={"sm_90a"} or not forwards:raise RuntimeError("unexpected code targets/functions")
+    if architectures!={manifest["architecture"]} or not forwards:raise RuntimeError("unexpected code targets/functions")
     for name,counts in forwards.items():
         if not all(counts[k] for k in ("HGMMA","UTMALDG","UTMASTG")):
             raise RuntimeError(f"missing Hopper MMA/TMA instruction family: {name}")

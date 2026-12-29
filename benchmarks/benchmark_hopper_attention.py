@@ -87,7 +87,8 @@ def main():
             "C1_bf16_inline_stage1_cudnn_prefix":candidate(prefix_backend="cudnn"),
             "C1_bf16_index_prefetch_stage1":candidate(index_prefetch=True),
             "C1_bf16_early_rescale_stage2":candidate(producer_warps=1,stages=2,overlap=True,overlap_variant=1),
-            "C1_bf16_inline_overlap_k1v2":candidate(stages=2,overlap=True,overlap_variant=2)}
+            "C1_bf16_inline_overlap_k1v2":candidate(stages=2,overlap=True,overlap_variant=2),
+            "C1_bf16_inline_overlap_completion_sync":candidate(stages=2,overlap=True,overlap_variant=3)}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
