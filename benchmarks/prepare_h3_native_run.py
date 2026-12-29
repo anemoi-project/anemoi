@@ -26,11 +26,15 @@ def main():
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--dense-reference", action="store_true")
+    parser.add_argument("--capture-real-sparse-from", type=Path,
+                        help="one diagnostic update11 forward from a completed canonical10-update pilot")
     parser.add_argument("--profile-native-call", type=int, default=0,
                         help="capture one cuDNN backend call with the CUDA profiler API; exploratory timing only")
     args = parser.parse_args()
     if args.dense_reference and (args.pilot or args.backend != "legacy" or args.preparation != "legacy"):
         raise ValueError("the full native Dense control requires legacy switches and no pilot")
+    if args.capture_real_sparse_from and (args.pilot or args.dense_reference or args.backend != "cudnn"):
+        raise ValueError("real-operand capture is a separate cuDNN diagnostic, never a pilot or generation")
     output = args.output.resolve()
     runtime = args.runtime_source.resolve(strict=True)
     if output.exists():
@@ -38,6 +42,19 @@ def main():
     policy = json.loads(args.policy_pointer.read_text())
     template = Path(policy["templates"][args.template]).resolve(strict=True)
     expected = json.loads(template.read_text())
+    diagnostic_source, diagnostic_sha = None, None
+    if args.capture_real_sparse_from:
+        diagnostic_source = args.capture_real_sparse_from.resolve(strict=True)
+        result = json.loads((diagnostic_source / "result.json").read_text())
+        if result["status"] != "complete" or result["scheduler_updates"] != 10:
+            raise ValueError("diagnostic origin must be an admitted10-update pilot")
+        if json.loads((diagnostic_source / "native_exit.json").read_text())["returncode"] != 0:
+            raise ValueError("diagnostic origin did not exit successfully")
+        origin_config = json.loads((diagnostic_source / "run_config.json").read_text())
+        for name in ("checkpoint", "seed", "prompt_sha256", "width", "height", "num_frames"):
+            if origin_config.get(name) != expected.get(name):
+                raise ValueError(f"diagnostic origin is not the same canonical case: {name}")
+        diagnostic_sha = hashlib.sha256((diagnostic_source / "denoised_state.pt").read_bytes()).hexdigest()
     revision = subprocess.check_output(["git", "-C", str(runtime), "rev-parse", "HEAD"], text=True).strip()
     subprocess.run(["git", "-C", str(runtime), "diff", "--exit-code", "HEAD", "--"], check=True)
     binaries = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -57,6 +74,9 @@ def main():
     if args.dense_reference:
         configuration["variant"] = "dense_reference"
         shutil.copy2(Path(__file__).with_name("run_h3_dense_reference.py"), source / "run_h3_dense_reference.py")
+    if diagnostic_source:
+        configuration["variant"] = "diagnostic_real_sparse"
+        shutil.copy2(Path(__file__).with_name("capture_h3_sparse_operands.py"), source / "capture_h3_sparse_operands.py")
     changed = [name for name in configuration if configuration[name] != prepared_configuration[name]]
     if changed not in ([], ["variant"]):
         raise RuntimeError("unexpected scientific setting changed after canonical preparation")
@@ -102,7 +122,9 @@ def main():
         "template_sha256": hashlib.sha256(template.read_bytes()).hexdigest(),
         "original_runtime_paths": original_pointers, "runtime_paths": pointers,
         "backend": args.backend, "preparation": args.preparation,
-        "scope": "matched native full49-update Dense reference; GPU gates still required"
+        "scope": "one diagnostic update11 forward from admitted update10; no scheduler update or generation timing"
+                 if diagnostic_source else
+                 "matched native full49-update Dense reference; GPU gates still required"
                  if args.dense_reference else
                  "original 49-update scheduler prefix pilot; no delivered video or formal timing"
                  if args.pilot else "formal unchanged canonical H3 settings; GPU gates still required",
@@ -115,8 +137,12 @@ def main():
         "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "launcher_sha256": hashlib.sha256(launcher.read_bytes()).hexdigest(),
         "gpu_model_loaded": False,
-        "entry_point": "run_h3_dense_reference.py" if args.dense_reference else "run_experiment.py",
-        "experiment_arm": "Dense" if args.dense_reference else "original Sparse method",
+        "entry_point": "capture_h3_sparse_operands.py" if diagnostic_source else
+                       "run_h3_dense_reference.py" if args.dense_reference else "run_experiment.py",
+        "experiment_arm": "real sparse operand diagnostic" if diagnostic_source else
+                          "Dense" if args.dense_reference else "original Sparse method",
+        "diagnostic_source_run": str(diagnostic_source) if diagnostic_source else None,
+        "diagnostic_source_artifact_sha256": diagnostic_sha,
     }
     if not receipt["method_parameters_preserved"]:
         raise RuntimeError("canonical method settings drifted")

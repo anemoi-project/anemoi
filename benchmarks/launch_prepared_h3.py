@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,10 +21,15 @@ def main():
     launch = json.loads((output / "native_launch.json").read_text())
     if not args.supervise:
         # Exclusive creation prevents two invocations from launching the same run.
+        supervisor_source = Path(__file__).read_bytes()
         with (output / "native_launch_claim.json").open("x") as claim:
-            json.dump({"request_pid": os.getpid(), "time_unix": time.time()}, claim)
+            json.dump({"request_pid": os.getpid(), "time_unix": time.time(),
+                       "supervisor_sha256": hashlib.sha256(supervisor_source).hexdigest()}, claim)
+        frozen_supervisor = output / "native_supervisor.py"
+        with frozen_supervisor.open("xb") as source:
+            source.write(supervisor_source)
         with (output / "supervisor.log").open("x") as log:
-            command = [sys.executable, str(Path(__file__).resolve()), "--experiment", str(output), "--supervise"]
+            command = [sys.executable, str(frozen_supervisor), "--experiment", str(output), "--supervise"]
             if args.nsys:
                 command += ["--nsys", str(args.nsys.resolve(strict=True))]
             child = subprocess.Popen(
