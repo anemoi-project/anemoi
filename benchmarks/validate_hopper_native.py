@@ -106,7 +106,7 @@ def main():
                 expected,expected_lse = oracle(values)
                 for stages in (1,2,3):
                     for order in (0,1):
-                        for pw in (1,4):
+                        for pw in (0,1,4):
                             output,lse = operation(*values,stages,order,pw)
                             result = {"dimension":d,"prefix":prefix,"video_blocks":vb,"stages":stages,"order":order,"producer_warps":pw,
                                       **errors(output,lse,expected,expected_lse)}
@@ -132,14 +132,14 @@ def main():
                 values[5][1,1::2]=0
                 expected,expected_lse=oracle(values)
                 for s in (1,2,3):
-                    for pw in (1,4):
+                    for pw in (0,1,4):
                         result={"dimension":d,"scale":scale,"stages":s,"producer_warps":pw,
                                 **errors(*operation(*values,s,0,pw),expected,expected_lse)}
                         edges.append(result)
                         if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
     graphs = {} if args.smoke else {f"stages{s}_order{o}_producer{pw}":graph_and_streams(
                                   lambda *a,pw=pw:operation(*a,pw),s,o)
-                                  for s in (1,2,3) for o in (0,1) for pw in (1,4)}
+                                  for s in (1,2,3) for o in (0,1) for pw in (0,1,4)}
     record = {"scope":"native BF16 WGMMA/TMA mathematical and lifetime gate, not performance",
               "build":json.loads(args.manifest.read_text()),"script_sha256":file_hash(__file__),
               "gpu":torch.cuda.get_device_name(),"cases":cases,"edge_cases":edges,"graph_and_streams":graphs,

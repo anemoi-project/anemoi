@@ -70,9 +70,9 @@ def main():
             "counts_min_mean_max":[counts.min().item(),counts.float().mean().item(),counts.max().item()],
             "candidate_rejections":{},"first_call":{},"sampled_fp32_reference":{}}
     calls={f"C1_stages{s}_order{o}_producer{pw}":(lambda s=s,o=o,pw=pw:native(q,k,v,ids,counts,valid,scale,prefix,s,o,pw))
-           for s in (1,2,3) for o in (0,1) for pw in (1,4)}
+           for s in (1,2,3) for o in (0,1) for pw in (0,1,4)}
     record["compiled_resources"]={f"stages{s}_producer{pw}":torch.ops.draftattn_hopper_native.resources(q,s,pw)
-                                  for s in (1,2,3) for pw in (1,4)}
+                                  for s in (1,2,3) for pw in (0,1,4)}
     record["resource_fields"]=["registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
                                "local_bytes_per_thread","threads_per_cta","estimated_resident_ctas"]
     if args.legacy_binary:
