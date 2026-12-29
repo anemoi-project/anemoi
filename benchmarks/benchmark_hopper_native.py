@@ -29,6 +29,7 @@ def main():
     parser.add_argument("--repeats",type=int,default=9)
     parser.add_argument("--profile-repeats",type=int,default=3)
     parser.add_argument("--external",action="store_true")
+    parser.add_argument("--audit-cudnn-specializations",action="store_true",help="isolated source-feature ablations, no installed-source changes")
     parser.add_argument("--fa4-root",type=Path)
     parser.add_argument("--fa4-block-mask",action="store_true",help="add isolated SM90 block-valid mask candidates")
     parser.add_argument("--fa4-register-budget",action="store_true",help="add blockmask candidates with legal full-WG MMA224/producer24 budgets")
@@ -143,6 +144,16 @@ def main():
             return operation(q,k,v,metadata,valid,softmax_scale=scale,allow_empty=bool(payload["allow_empty"]))
         calls["cuDNN_bf16_with_dynamic_abi"]=lambda:external(cudnn_sparse_attention)
         calls["B4_fastvideo_bf16_with_dynamic_abi"]=lambda:external(fastvideo_hopper_sparse_attention)
+    if args.audit_cudnn_specializations:
+        from sm90_cudnn_experiments import specialization_variants,AUDIT_SPECIALIZATIONS
+        audit_workspace=torch.empty_like(ids)
+        audit_metadata=ExplicitBlockMetadata(audit_workspace,counts)
+        variants=specialization_variants(q,k,v,audit_metadata,valid,scale,bool(payload["allow_empty"]))
+        def audit_call(operation):
+            materialize_explicit(ids,counts,prefix,audit_workspace)
+            return operation()
+        calls.update({name:(lambda operation=operation:audit_call(operation)) for name,operation in variants.items()})
+        record["cudnn_source_feature_flags"]=AUDIT_SPECIALIZATIONS
     if args.fa4_root:
         try:
             fa4_root=args.fa4_root.resolve(strict=True)

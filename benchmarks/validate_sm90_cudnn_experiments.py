@@ -10,13 +10,15 @@ from types import SimpleNamespace
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from sm90_cudnn_experiments import variants
+from sm90_cudnn_experiments import variants, specialization_variants, AUDIT_SPECIALIZATIONS
 from validate_native_sparse import load_adapter, validate_case
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--audit-specializations", action="store_true")
+    parser.add_argument("--dtype",choices=("fp16","bf16"),default="fp16")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -24,12 +26,14 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.manual_seed(43)
     results = []
-    for name in ("full_tile_tma", "split2", "split4"):
+    factory=specialization_variants if args.audit_specializations else variants
+    names=AUDIT_SPECIALIZATIONS if args.audit_specializations else ("full_tile_tma", "split2", "split4")
+    for name in names:
         def call(q, k, v, m, valid, *, softmax_scale, allow_empty, name=name):
-            return variants(q, k, v, m, valid, softmax_scale, allow_empty)[name]()
+            return factory(q, k, v, m, valid, softmax_scale, allow_empty)[name]()
         adapter = SimpleNamespace(lower_explicit_metadata=native.lower_explicit_metadata, cudnn_sparse_attention=call)
         for prefix in (0, 1, 64, 65, 129, 1415):
-            case = validate_case(adapter, prefix, torch.float16)
+            case = validate_case(adapter, prefix, torch.float16 if args.dtype=="fp16" else torch.bfloat16)
             case["variant"] = name
             results.append(case)
             print(json.dumps(case), flush=True)
