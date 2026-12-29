@@ -55,6 +55,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--warp-pack", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -86,14 +87,14 @@ def main():
                         a, ai, ac = (anchors, anchor_ids, anchor_ids.numel()) if with_anchors else (None, None, 0)
                         expected = reference(probability, high, middle, a)
                         old = sm89_h3_route_precision(probability, high, middle, a, ai, ac)
-                        new = ops.route(probability, high, middle, 0, a, ai, ac)
+                        new = ops.route(probability, high, middle, 0, a, ai, ac, args.warp_pack)
                         require_equal(expected, old)
                         require_equal(expected, new)
                         records.append(dict(columns=columns, pattern=pattern, keep=keep, high=high,
                                             middle=middle, anchors=with_anchors, bitwise_equal=True))
     # Replay updates must not retain stale nonzero precision codes in rejected slots.
     probability = torch.rand((1, 2, 65, 65), device="cuda", dtype=torch.float16)
-    call = lambda: ops.route(probability, 101, 0, 0, None, None, 0)
+    call = lambda: ops.route(probability, 101, 0, 0, None, None, 0, args.warp_pack)
     for _ in range(3):
         call()
     torch.cuda.synchronize()
@@ -111,13 +112,13 @@ def main():
     for stream, p in zip(streams, inputs):
         stream.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(stream):
-            outputs.append(ops.route(p, 101, 7, 0, None, None, 0))
+            outputs.append(ops.route(p, 101, 0, 0, None, None, 0, args.warp_pack))
     for stream in streams:
         torch.cuda.current_stream().wait_stream(stream)
     for p, output in zip(inputs, outputs):
-        require_equal(reference(p, 101, 7, None), output)
+        require_equal(reference(p, 101, 0, None), output)
     record = dict(scope="Router exact FP16 probability ranking, not Attention arithmetic",
-                  cases=records, case_count=len(records), graph_dynamic_replays=5,
+                  cases=records, case_count=len(records), warp_pack=args.warp_pack, graph_dynamic_replays=5,
                   independent_streams=2, build=json.loads(args.manifest.read_text()),
                   script_sha256=file_hash(__file__), occupancy_before=before, occupancy_after=inventory())
     args.output.parent.mkdir(parents=True, exist_ok=True)

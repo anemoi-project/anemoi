@@ -227,7 +227,7 @@ def _route_sm89_probability(
         raise ValueError("anchor_count exceeds the configured lowest-precision budget")
     route_operation = sm89_h3_route_precision
     router_mode = os.environ.get("ANEMOI_HOPPER_ROUTER", "original")
-    if router_mode == "retained_scatter":
+    if router_mode in ("retained_scatter", "retained_scatter_warp_pack"):
         from .backends.hopper_router import retained_scatter_route
         route_operation = retained_scatter_route
     elif router_mode != "original":

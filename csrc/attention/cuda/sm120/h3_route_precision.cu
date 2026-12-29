@@ -43,6 +43,9 @@
 #ifndef MPA_ROUTE_RETAINED_SCATTER
 #define MPA_ROUTE_RETAINED_SCATTER 0
 #endif
+#ifndef MPA_ROUTE_EXPERIMENTAL_PACK
+#define MPA_ROUTE_EXPERIMENTAL_PACK 0
+#endif
 
 namespace {
 
@@ -322,6 +325,46 @@ __global__ __launch_bounds__(kThreads) void pack_active_rows_kernel(
   }
 }
 
+// A pure high-precision route needs one ordered compaction, not three phase
+// scans plus a shared-memory block reduction. Each warp owns a complete row.
+// Write every unused output slot once AFTER compaction, preserving the public
+// zero-tail contract without a separate initialization traversal.
+__global__ __launch_bounds__(kThreads) void pack_high_rows_warp_kernel(
+    const uint8_t* __restrict__ precision_map,
+    int* __restrict__ packed_ids,
+    int* __restrict__ low_counts,
+    int* __restrict__ middle_counts,
+    int* __restrict__ high_counts,
+    int row_count,
+    int columns) {
+  const int row = blockIdx.x * (kThreads / 32) + threadIdx.x / 32;
+  const int lane = threadIdx.x % 32;
+  if (row >= row_count) {
+    return;  // Whole warp, including the final partially populated CTA.
+  }
+  const int row_offset = row * columns;
+  int running = 0;
+  for (int tile = 0; tile < columns; tile += 32) {
+    const int column = tile + lane;
+    const bool selected = column < columns &&
+        precision_map[row_offset + column] == kHigh;
+    const unsigned mask = __ballot_sync(0xffffffffu, selected);
+    const unsigned preceding = (1u << lane) - 1u;
+    if (selected) {
+      packed_ids[row_offset + running + __popc(mask & preceding)] = column;
+    }
+    running += __popc(mask);
+  }
+  for (int column = running + lane; column < columns; column += 32) {
+    packed_ids[row_offset + column] = 0;
+  }
+  if (lane == 0) {
+    low_counts[row] = 0;
+    middle_counts[row] = 0;
+    high_counts[row] = running;
+  }
+}
+
 __global__ __launch_bounds__(kThreads) void materialize_physical_route_kernel(
     const int* __restrict__ logical_ids,
     const int* __restrict__ low_counts,
@@ -405,7 +448,11 @@ MPA_ROUTE_PRECISION_FUNCTION(
     int64_t n4_value,
     std::optional<torch::Tensor> anchors,
     std::optional<torch::Tensor> anchor_ids,
-    int64_t anchor_count_value) {
+    int64_t anchor_count_value
+#if MPA_ROUTE_EXPERIMENTAL_PACK
+    , bool warp_pack
+#endif
+    ) {
   TORCH_CHECK(
       probability.defined() && probability.is_cuda() &&
           probability.is_contiguous() &&
@@ -586,6 +633,16 @@ MPA_ROUTE_PRECISION_FUNCTION(
     C10_CUDA_KERNEL_LAUNCH_CHECK();
   }
   TORCH_CHECK(row_count_value <= kMaxGridX, "row-pack grid.x exceeds CUDA limit");
+#if MPA_ROUTE_EXPERIMENTAL_PACK
+  if (warp_pack && n8 == 0 && n4 == 0) {
+    const int warp_blocks = (row_count + kThreads / 32 - 1) / (kThreads / 32);
+    pack_high_rows_warp_kernel<<<warp_blocks, kThreads, 0, stream>>>(
+        precision_map.data_ptr<uint8_t>(), block_ids.data_ptr<int>(),
+        low_counts.data_ptr<int>(), middle_counts.data_ptr<int>(),
+        high_counts.data_ptr<int>(), row_count, static_cast<int>(rows));
+  } else
+#endif
+  {
   pack_active_rows_kernel<<<
       static_cast<unsigned int>(row_count_value), kThreads, 0, stream>>>(
       precision_map.data_ptr<uint8_t>(),
@@ -595,6 +652,7 @@ MPA_ROUTE_PRECISION_FUNCTION(
       high_counts.data_ptr<int>(),
       row_count,
       static_cast<int>(rows));
+  }
   C10_CUDA_KERNEL_LAUNCH_CHECK();
   return {block_ids, low_counts, middle_counts, high_counts};
 }

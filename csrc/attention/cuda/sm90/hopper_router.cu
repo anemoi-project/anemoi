@@ -9,4 +9,5 @@
 #define MPA_ROUTE_THREADS 256
 #define MPA_IMPLICIT_HIGH_PREFIX 1
 #define MPA_ROUTE_RETAINED_SCATTER 1
+#define MPA_ROUTE_EXPERIMENTAL_PACK 1
 #include "../sm120/h3_route_precision.cu"

@@ -25,5 +25,6 @@ def retained_scatter_route(probability, n16, n8, anchors, anchor_ids, anchor_cou
     manifest = os.environ.get("ANEMOI_HOPPER_ROUTER_MANIFEST")
     if not manifest:
         raise RuntimeError("ANEMOI_HOPPER_ROUTER_MANIFEST required; no fallback")
+    warp_pack = os.environ.get("ANEMOI_HOPPER_ROUTER") == "retained_scatter_warp_pack"
     return load_hopper_router(manifest).route(
-        probability, n16, n8, 0, anchors, anchor_ids, anchor_count)
+        probability, n16, n8, 0, anchors, anchor_ids, anchor_count, warp_pack)

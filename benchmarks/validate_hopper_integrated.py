@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--preparation",choices=("original","vector_fused"),default="original")
     parser.add_argument("--prefix-schedule",choices=("original","after_prepare"),default="original")
     parser.add_argument("--prefix-backend",choices=("flash","cudnn","fa4"))
-    parser.add_argument("--router",choices=("original","retained_scatter"),default="original")
+    parser.add_argument("--router",choices=("original","retained_scatter","retained_scatter_warp_pack"),default="original")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa import executor

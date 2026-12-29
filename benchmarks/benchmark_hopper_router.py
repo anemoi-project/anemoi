@@ -45,17 +45,23 @@ def main():
     a, ai, ac = layout.anchors, layout.anchor_ids, layout.anchor_count
     ops = load_hopper_router(str(args.manifest.resolve()))
     calls = dict(original=lambda: sm89_h3_route_precision(probability, n16, n8, a, ai, ac),
-                 retained_scatter=lambda: ops.route(probability, n16, n8, 0, a, ai, ac))
-    old, new = calls["original"](), calls["retained_scatter"]()
-    equal = [torch.equal(x, y) for x, y in zip(old, new)]
-    assert all(equal), equal
+                 retained_scatter=lambda: ops.route(probability, n16, n8, 0, a, ai, ac, False),
+                 retained_scatter_warp_pack=lambda: ops.route(probability, n16, n8, 0, a, ai, ac, True))
+    old = calls["original"]()
+    equality = {}
+    for name, call in calls.items():
+        new = call()
+        equal = [torch.equal(x, y) for x, y in zip(old, new)]
+        assert all(equal), (name, equal)
+        equality[name] = equal
+        del new
     pb = (payload["prefix_tokens"] + 63) // 64
     metadata = lower_explicit_metadata(old[0], old[3], pb)
     ids, counts = metadata.indices.cpu(), metadata.counts.cpu()
     active = torch.arange(ids.size(-1))[None, None, None, :] < counts[..., None]
     assert torch.equal(counts, payload["counts"])
     assert torch.equal(ids[active], payload["indices"][active])
-    del old, new, metadata, ids, counts, active
+    del old, metadata, ids, counts, active
     for call in calls.values():
         for _ in range(3):
             result = call()
@@ -63,7 +69,7 @@ def main():
     record = dict(scope="real H3 frozen DraftMap Router-only, not complete Attention",
                   snapshot=str(args.snapshot), snapshot_sha256=file_hash(args.snapshot),
                   probability_shape=list(probability.shape), keep_per_head=n16,
-                  result_tuple_bitwise_equal=equal, matches_captured_route=True,
+                  result_tuple_bitwise_equal=equality, matches_captured_route=True,
                   timings=alternating(calls, args.repeats), profiles=kernel_profiles(calls, 3),
                   build=json.loads(args.manifest.read_text()), occupancy_before=before,
                   occupancy_after=inventory(), script_sha256=file_hash(__file__))

@@ -117,6 +117,7 @@ def main():
     for source in tuple(groups):
         if groups[source]["backend"]=="hopper_native":
             groups[source+"_retained_scatter_router"]={**groups[source],"router":"retained_scatter"}
+            groups[source+"_warp_pack_router"]={**groups[source],"router":"retained_scatter_warp_pack"}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
