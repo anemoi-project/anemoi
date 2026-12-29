@@ -5,6 +5,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -22,7 +23,7 @@ def load_adapter():
     return module
 
 
-def validate_case(adapter, prefix_tokens: int, dtype: torch.dtype) -> dict:
+def validate_case(adapter, prefix_tokens: int, dtype: torch.dtype, backend: str = "cudnn") -> dict:
     heads, video_blocks, dimension = 2, 3, 128
     prefix_blocks = (prefix_tokens + 63) // 64
     key_blocks = prefix_blocks + video_blocks
@@ -57,13 +58,14 @@ def validate_case(adapter, prefix_tokens: int, dtype: torch.dtype) -> dict:
         actual = metadata.indices.reshape(-1, key_blocks)[row, :len(selection)].cpu().tolist()
         if actual != selection:
             raise AssertionError(f"metadata row {row}: {actual} != {selection}")
-    scale = 0.071
+    scale = 0.071 if backend == "cudnn" else dimension ** -0.5
     logits = torch.matmul(query.float(), key.float().transpose(-1, -2)) * scale
     logits.masked_fill_(~mask, -torch.inf)
     expected_lse = torch.logsumexp(logits, dim=-1)
     expected = torch.matmul(torch.softmax(logits, dim=-1).nan_to_num(), value.float())
     started = time.perf_counter()
-    output, lse = adapter.cudnn_sparse_attention(
+    operation = adapter.cudnn_sparse_attention if backend == "cudnn" else adapter.fastvideo_hopper_sparse_attention
+    output, lse = operation(
         query, key, value, metadata, valid_counts, softmax_scale=scale,
         allow_empty=prefix_blocks == 0,
     )
@@ -89,7 +91,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--dtype", choices=("fp16", "bf16"), default="fp16")
+    parser.add_argument("--backend", choices=("cudnn", "fastvideo_hopper"), default="cudnn")
     args = parser.parse_args()
+    if args.backend == "fastvideo_hopper" and args.dtype != "bf16":
+        parser.error("FastVideo Hopper requires the separate BF16 arm")
     torch.manual_seed(43)
     torch.backends.cuda.matmul.allow_tf32 = False
     adapter = load_adapter()
@@ -97,7 +102,7 @@ def main():
     cases = []
     for prefix in (0, 1, 64, 65, 129, 1415):
         try:
-            case = validate_case(adapter, prefix, dtype)
+            case = validate_case(adapter, prefix, dtype, args.backend)
         except Exception as error:
             case = {"prefix": prefix, "error": str(error), "traceback": traceback.format_exc(limit=7)}
         cases.append(case)
@@ -112,7 +117,9 @@ def main():
         "torch_file": torch.__file__,
         "gpu": torch.cuda.get_device_name(),
         "capability": list(torch.cuda.get_device_capability()),
-        "backend": "cudnn.block_sparse_attention.api, kv_splits=1, kpage=False; no fallback",
+        "backend": args.backend,
+        "fastvideo_build": json.loads(Path(os.environ["ANEMOI_FASTVIDEO_SM90_MANIFEST"]).read_text())
+                          if args.backend == "fastvideo_hopper" else None,
         "versions": {name: importlib.metadata.version(name) for name in (
             "nvidia-cudnn-frontend", "nvidia-cutlass-dsl", "apache-tvm-ffi", "triton",
         )},

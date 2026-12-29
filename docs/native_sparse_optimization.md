@@ -169,3 +169,61 @@ Use `benchmarks/profile_integrated_sparse.py --group E0c|E2|E4_prep --output ...
 for a single warmed complete-attention Kineto capture and bounded kernel summary.
 `benchmark_fp16_preparation.py --reference sm120 --preserve-reference-mean`
 checks the retained preparation variant against the original pack/pooling path.
+
+## Direct FastVideo Hopper BF16 arm
+
+The independent BF16 adapter calls only the isolated native operator, never the
+FastVideo Python auto-dispatch entry point. It admits SM90, batch1, contiguous
+BHSD BF16, D64/D128, and the fixed D**-0.5 scale. Unsupported devices, precision
+and scales raise instead of casting or falling back. Build manifests pin
+FastVideo `59bc24d5e2b18149eb507d0e030b5468937a7a3f` and ThunderKittens
+`6c27e28c8115d1839d9eeeb530913c184a75fc87`; the loader verifies the binary SHA256.
+
+`benchmarks/build_fastvideo_sm90.py` compiles the unmodified Hopper CUDA file
+plus a minimal project-owned registration binding, targeting **9.0a**, against
+the isolated Torch2.9.1 environment. This is a tested source build, not a claim
+that the upstream wheel's Torch2.12.0 dependency is met. No historical package,
+driver, source or environment is upgraded. Set the isolated environment's `bin`
+on PATH for Ninja and CUDA_HOME to the compatible CUDA12.9 toolkit before build.
+
+The kernel dereferences its first KV ID before the main loop. When empty rows
+are admitted, the adapter creates safe physical metadata (at least one access),
+then restores mathematical empty-row output0 and LSE=-inf. This explicit path
+clones indices and masks outputs on GPU; its cost is not hidden. Normal nonempty
+Prefix1415 production rows need no such copy. Native statistics are converted
+from `-sqrt(D)*ln(Z)` to natural LSE; all Prefix KV participate in one softmax.
+
+H200 GPU references pass all six Prefix lengths with BF16-specific FP32 output
+and LSE oracles, ragged63/60/64, finite padding poison and unused-index poison.
+Actual graph replay observes changed metadata, and two independent stream owners
+pass. The shared input validator also passes the repeated cuDNN FP16 regression.
+Static forward SASS contains 40 HGMMA, 10 UTMALDG and 4 UTMASTG instructions across
+the D64/D128 specializations; D128 reports128 registers and no local memory.
+
+Frozen production-shape BF16 backend calls under external H200 load, nine
+samples: cuDNN142.4334 ms versus FastVideo162.2572 ms. Same BF16 tensors and
+frozen routes; output relative L2 between backends0.0030444, natural-LSE max
+difference0.00002480. This is **not** FP16-vs-BF16 or complete-attention timing.
+FastVideo is therefore retained as a validated BF16 candidate, not promoted as
+the fastest executor or integrated into the default FP16 H3 path.
+
+```bash
+export ANEMOI_FASTVIDEO_SM90_MANIFEST=/absolute/path/to/fastvideo_sm90_build.json
+python benchmarks/validate_native_sparse.py --backend fastvideo_hopper --dtype bf16 --output fastvideo_check.json
+python benchmarks/validate_native_sparse_graph.py --backend fastvideo_hopper --dtype bf16 --output fastvideo_graph.json
+python benchmarks/benchmark_native_sparse.py --dtype bf16 --fastvideo --blocks 1712 --heads 56 --prefix 1415 --output fastvideo_bench.json
+```
+
+## Remaining validation boundaries
+
+Nsight Systems traces and actual kernel summaries exist for SM90 and production
+SM120 attention. Nsight Compute on both hosts fails with ERR_NVGPUCTRPERM. No
+counter-based Tensor Core utilization, warp-stall or achieved-occupancy numbers
+are claimed. Profiling does not change shared GPU clocks or flush other users'
+caches, and this task does not modify driver permissions to bypass that limit.
+
+SM120's declared `MPA_FP16_PIPELINE` and `MPA_FP16_CTA_K` constants are unused in
+the current phase implementation; merely changing them is not a real pipeline
+optimization. Any later change needs a distinct native launch and GPU oracle.
+H100/B200 remain physically untested. H3 generation, acceptance/replay counts,
+matched Dense quality and new-verifier-grid GPU admission remain separate gates.

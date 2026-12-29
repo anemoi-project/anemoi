@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import torch
@@ -22,15 +23,22 @@ def main():
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--dense", action="store_true")
     parser.add_argument("--profile-iteration", action="store_true")
+    parser.add_argument("--dtype", choices=("fp16", "bf16"), default="fp16")
+    parser.add_argument("--fastvideo", action="store_true")
     args = parser.parse_args()
     if not 0 < args.density <= 1 or args.prefix <= 0:
         raise ValueError("this benchmark requires positive density and a nonempty Prefix")
+    if args.legacy_binary and args.dtype != "fp16":
+        raise ValueError("the legacy FP16 binary is not a BF16 reference")
+    if args.fastvideo and args.dtype != "bf16":
+        raise ValueError("FastVideo Hopper requires an independent BF16 arm")
     torch.manual_seed(43)
     adapter = load_adapter()
     prefix_blocks = (args.prefix + 63) // 64
     key_blocks = args.blocks + prefix_blocks
-    query = torch.randn(1, args.heads, args.blocks * 64, 128, device="cuda", dtype=torch.float16)
-    key = torch.randn(1, args.heads, key_blocks * 64, 128, device="cuda", dtype=torch.float16)
+    dtype = torch.float16 if args.dtype == "fp16" else torch.bfloat16
+    query = torch.randn(1, args.heads, args.blocks * 64, 128, device="cuda", dtype=dtype)
+    key = torch.randn(1, args.heads, key_blocks * 64, 128, device="cuda", dtype=dtype)
     value = torch.randn_like(key)
     lengths = [64] * prefix_blocks + [63] * args.blocks
     lengths[prefix_blocks - 1] = args.prefix - (prefix_blocks - 1) * 64
@@ -55,6 +63,22 @@ def main():
     native_output, _ = native_call()
     comparisons = {}
     calls = {"cudnn_native_backend_call": native_call}
+    if args.fastvideo:
+        def fastvideo_call():
+            return adapter.fastvideo_hopper_sparse_attention(
+                query, key, value, metadata, valid_counts, softmax_scale=scale,
+            )
+
+        fastvideo_output, fastvideo_lse = fastvideo_call()
+        _, cudnn_lse = native_call()
+        comparisons["fastvideo_vs_cudnn_bf16"] = {
+            "max_abs": (fastvideo_output.float() - native_output.float()).abs().max().item(),
+            "relative_l2": ((fastvideo_output.float() - native_output.float()).norm()
+                            / native_output.float().norm()).item(),
+            "lse_max_abs": (fastvideo_lse - cudnn_lse).abs().max().item(),
+        }
+        calls["fastvideo_hopper_bf16"] = fastvideo_call
+        del fastvideo_output, fastvideo_lse, cudnn_lse
     if args.legacy_binary:
         binary = args.legacy_binary.resolve(strict=True)
         torch.ops.load_library(str(binary))
@@ -114,7 +138,8 @@ def main():
     receipt = {
         "scope": "fixed padded operands and frozen synthetic global pair budget; not attention/generation E2E",
         "timing_boundary": "native backend call includes internal scheduling; mainloop-only requires profiler kernel breakdown",
-        "lse_modes": {"cudnn": "natural LSE always returned by this API", "e0c": "LSE unavailable"},
+        "lse_modes": {"cudnn": "natural LSE always returned by this API", "e0c": "LSE unavailable",
+                      "fastvideo_hopper": "native -sqrt(D)*ln(Z) converted to natural LSE; always computed"},
         "gpu": torch.cuda.get_device_name(),
         "capability": list(torch.cuda.get_device_capability()),
         "shape": {"heads": args.heads, "dimension": 128, "video_blocks": args.blocks,
@@ -123,7 +148,9 @@ def main():
         "global_video_pair_budget_per_head": budget,
         "selected_counts_range": [counts.min().item(), counts.max().item()],
         "metadata_bytes": metadata.indices.nbytes + metadata.counts.nbytes,
-        "precision": "FP16 throughout; no quantized operands",
+        "precision": f"{args.dtype.upper()} throughout; no quantized operands or implicit casts",
+        "fastvideo_build": json.loads(Path(os.environ["ANEMOI_FASTVIDEO_SM90_MANIFEST"]).read_text())
+                          if args.fastvideo else None,
         "comparisons": comparisons,
         "timing": timings,
     }

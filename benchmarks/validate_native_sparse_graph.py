@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import torch
@@ -12,11 +13,16 @@ from validate_native_sparse import load_adapter
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--backend", choices=("cudnn", "fastvideo_hopper"), default="cudnn")
+    parser.add_argument("--dtype", choices=("fp16", "bf16"), default="fp16")
     args = parser.parse_args()
+    if args.backend == "fastvideo_hopper" and args.dtype != "bf16":
+        parser.error("FastVideo Hopper requires the separate BF16 arm")
     adapter = load_adapter()
     torch.manual_seed(43)
-    query = torch.randn(1, 2, 128, 128, device="cuda", dtype=torch.float16) * 0.1
-    key = torch.randn(1, 2, 384, 128, device="cuda", dtype=torch.float16) * 0.1
+    dtype = torch.float16 if args.dtype == "fp16" else torch.bfloat16
+    query = torch.randn(1, 2, 128, 128, device="cuda", dtype=dtype) * 0.1
+    key = torch.randn(1, 2, 384, 128, device="cuda", dtype=dtype) * 0.1
     value = torch.randn_like(key)
     for block in range(6):
         value[:, :, block * 64:(block + 1) * 64] += block * 2
@@ -24,10 +30,11 @@ def main():
     logical_ids = torch.arange(4, device="cuda", dtype=torch.int32).expand(1, 2, 2, 4).contiguous()
     counts = torch.ones(1, 2, 2, device="cuda", dtype=torch.int32)
     workspace = adapter.lower_explicit_metadata(logical_ids, counts, 2)
+    operation = adapter.cudnn_sparse_attention if args.backend == "cudnn" else adapter.fastvideo_hopper_sparse_attention
 
     def execute(ids, row_counts, owner):
         metadata = adapter.lower_explicit_metadata(ids, row_counts, 2, workspace=owner)
-        return adapter.cudnn_sparse_attention(query, key, value, metadata, valid, softmax_scale=128 ** -0.5)
+        return operation(query, key, value, metadata, valid, softmax_scale=128 ** -0.5)
 
     for _ in range(3):
         execute(logical_ids, counts, workspace)
@@ -72,6 +79,9 @@ def main():
                       ))
     receipt = {
         "scope": "CUDA Graph replay observes in-place metadata changes; two stream/workspace owners",
+        "backend": args.backend, "dtype": args.dtype,
+        "fastvideo_build": json.loads(Path(os.environ["ANEMOI_FASTVIDEO_SM90_MANIFEST"]).read_text())
+                          if args.backend == "fastvideo_hopper" else None,
         "gpu": torch.cuda.get_device_name(),
         "capability": list(torch.cuda.get_device_capability()),
         "graph_dynamic_output_pass": dynamic_pass,

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+import hashlib
+import json
 import math
+import os
+from pathlib import Path
 
 import torch
 import triton
@@ -70,7 +75,7 @@ def lower_explicit_metadata(
     return workspace
 
 
-def cudnn_sparse_attention(
+def _validate_native_sparse_inputs(
     query: torch.Tensor,
     key: torch.Tensor,
     value: torch.Tensor,
@@ -78,8 +83,7 @@ def cudnn_sparse_attention(
     valid_key_counts: torch.Tensor,
     *,
     softmax_scale: float,
-    allow_empty: bool = False,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> None:
     if query.ndim != 4 or key.ndim != 4 or key.shape != value.shape:
         raise ValueError("Q/K/V must use BHSD, with equal K/V shapes")
     if query.shape[:2] != key.shape[:2] or query.size(-1) != key.size(-1):
@@ -110,6 +114,21 @@ def cudnn_sparse_attention(
     for tensor in (metadata.indices, metadata.counts, valid_key_counts):
         if tensor.dtype != torch.int32 or tensor.device != query.device or not tensor.is_contiguous():
             raise ValueError("backend metadata must use matching contiguous CUDA int32 buffers")
+
+
+def cudnn_sparse_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    metadata: ExplicitBlockMetadata,
+    valid_key_counts: torch.Tensor,
+    *,
+    softmax_scale: float,
+    allow_empty: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    _validate_native_sparse_inputs(
+        query, key, value, metadata, valid_key_counts, softmax_scale=softmax_scale,
+    )
     from cudnn.block_sparse_attention.api import block_sparse_attention_forward
 
     result = block_sparse_attention_forward(
@@ -125,3 +144,56 @@ def cudnn_sparse_attention(
         kpage=False,
     )
     return result["o_tensor"], result["lse_tensor"]
+
+
+@lru_cache(maxsize=1)
+def _fastvideo_hopper_operator(manifest_path: str):
+    manifest = json.loads(Path(manifest_path).read_text())
+    if manifest["fastvideo_commit"] != "59bc24d5e2b18149eb507d0e030b5468937a7a3f":
+        raise RuntimeError("FastVideo build does not match the audited commit")
+    if manifest["kittens_commit"] != "6c27e28c8115d1839d9eeeb530913c184a75fc87":
+        raise RuntimeError("ThunderKittens build does not match the audited commit")
+    library = Path(manifest["library"]).resolve(strict=True)
+    if hashlib.sha256(library.read_bytes()).hexdigest() != manifest["library_sha256"]:
+        raise RuntimeError("FastVideo binary SHA256 does not match its build receipt")
+    torch.ops.load_library(str(library))
+    return torch.ops.anemoi_fastvideo_sm90.forward
+
+
+def fastvideo_hopper_sparse_attention(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    metadata: ExplicitBlockMetadata,
+    valid_key_counts: torch.Tensor,
+    *,
+    softmax_scale: float,
+    allow_empty: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    if torch.cuda.get_device_capability(query.device) != (9, 0):
+        raise RuntimeError("FastVideo Hopper requires real SM90; no architecture fallback")
+    if query.dtype != torch.bfloat16 or query.size(0) != 1 or query.size(-1) not in (64, 128):
+        raise ValueError("FastVideo Hopper requires BF16, batch=1, D64 or D128; no implicit cast")
+    if not math.isclose(softmax_scale, query.size(-1) ** -0.5, rel_tol=1.0e-7):
+        raise ValueError("FastVideo Hopper has a fixed D**-0.5 softmax scale")
+    _validate_native_sparse_inputs(
+        query, key, value, metadata, valid_key_counts, softmax_scale=softmax_scale,
+    )
+    manifest_path = os.environ.get("ANEMOI_FASTVIDEO_SM90_MANIFEST")
+    if not manifest_path:
+        raise RuntimeError("ANEMOI_FASTVIDEO_SM90_MANIFEST must name the isolated verified build receipt")
+    operation = _fastvideo_hopper_operator(manifest_path)
+    indices, counts = metadata.indices, metadata.counts
+    if allow_empty:
+        empty_rows = counts == 0
+        indices = indices.clone()
+        indices[..., 0] = torch.where(empty_rows, 0, indices[..., 0])
+        counts = counts.clamp_min(1)
+    with torch.cuda.device(query.device):
+        output, statistics = operation(query, key, value, indices, counts, valid_key_counts.view(-1))
+    lse = statistics.squeeze(-1).mul(-1.0 / math.sqrt(query.size(-1)))
+    if allow_empty:
+        empty_tokens = empty_rows.repeat_interleave(64, dim=-1)
+        output.masked_fill_(empty_tokens.unsqueeze(-1), 0)
+        lse.masked_fill_(empty_tokens, -torch.inf)
+    return output, lse
