@@ -20,8 +20,11 @@ def main():
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--smoke",action="store_true")
     parser.add_argument("--block-mask",action="store_true")
+    parser.add_argument("--register-budget",action="store_true")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
+    if args.register_budget and not args.block_mask:parser.error("register diagnostic requires --block-mask")
+    fa4_options=dict(block_mask=args.block_mask,sm90_registers=(224,24) if args.register_budget else None)
     root=args.fa4_root.resolve(strict=True)
     revision=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
     if revision!="928cdea0aaa96ea99a366109cc64d4207a69b84d":raise RuntimeError("unreviewed FA4 source")
@@ -39,7 +42,7 @@ def main():
             for prefix in prefixes:
                 values=bf16_fixture(prefix,d,.071,batch=1 if args.smoke else 2,video_blocks=3)
                 expected,expected_lse=oracle(values)
-                calls=fa4_calls(root,*values,block_mask=args.block_mask)
+                calls=fa4_calls(root,*values,**fa4_options)
                 for name,call in calls.items():
                     result={"dimension":d,"prefix":prefix,"candidate":name,**errors(*call(),expected,expected_lse)}
                     record["cases"].append(result)
@@ -53,17 +56,18 @@ def main():
                 # genuinely empty sparse list.
                 values[5][0].zero_();values[5][1,::2]=1;values[5][1,1::2]=0
                 expected,expected_lse=oracle(values)
-                for name,call in fa4_calls(root,*values,block_mask=args.block_mask).items():
+                for name,call in fa4_calls(root,*values,**fa4_options).items():
                     result={"dimension":d,"edge":"zero_valid_blocks","candidate":name,
                             **errors(*call(),expected,expected_lse)}
                     record["cases"].append(result)
                     if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
             tag="blockmask_" if args.block_mask else ""
+            if args.register_budget:tag+="reg224_"
             for name in (f"C2_fa4_sm90_{tag}overlap",f"C2_fa4_sm90_{tag}serial"):
                 values=bf16_fixture(65,128,.071,video_blocks=4)
-                call=fa4_calls(root,*values,block_mask=args.block_mask)[name]
+                call=fa4_calls(root,*values,**fa4_options)[name]
                 other=bf16_fixture(129,128,.071,batch=2)
-                others=fa4_calls(root,*other,block_mask=args.block_mask)
+                others=fa4_calls(root,*other,**fa4_options)
                 for _ in range(3):call()
                 torch.cuda.synchronize()
                 graph=torch.cuda.CUDAGraph()

@@ -60,7 +60,7 @@ def fa4_interface(source_root):
     return _flash_attn_fwd,BlockSparseTensorsTorch,ragged_mask,ragged_block_mask
 
 
-def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix,*,block_mask=False):
+def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix,*,block_mask=False,sm90_registers=None):
     fwd,metadata_type,generic_mask,native_mask=fa4_interface(root)
     if block_mask:
         if "_draftattn_block_valid" not in (Path(root)/"flash_attn/cute/mask.py").read_text():
@@ -68,6 +68,7 @@ def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix,*,block_mask=False):
         if q.size(1)!=k.size(1) or q.size(2)%64 or k.size(2)%64:
             raise ValueError("FA4 block-valid candidate currently admits block-aligned MHA only")
     mask=native_mask if block_mask else generic_mask
+    if sm90_registers and not block_mask:raise ValueError("register diagnostic follows the block-mask specialization")
     workspace=torch.empty_like(ids)
     # SM90's load-list JIT traces both branches even when the full list is
     # absent. A real zero-count list avoids a None-index trace without adding
@@ -81,7 +82,9 @@ def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix,*,block_mask=False):
         result=fwd(q.transpose(1,2),k.transpose(1,2),v.transpose(1,2),softmax_scale=scale,
                    tile_mn=(64,64),mma_pv_is_rs=True,intra_wg_overlap=overlap,num_splits=1,
                    _arch=90,mask_mod=mask,block_sparse_tensors=metadata,return_lse=True,
-                   out=out.transpose(1,2),aux_tensors=[valid])
+                   out=out.transpose(1,2),aux_tensors=[valid],
+                   **({"draftattn_sm90_registers":sm90_registers} if sm90_registers else {}))
         return result[0].transpose(1,2),result[1]
     tag="blockmask_" if block_mask else ""
+    if sm90_registers:tag+=f"reg{sm90_registers[0]}_"
     return {f"C2_fa4_sm90_{tag}overlap":lambda:execute(True),f"C2_fa4_sm90_{tag}serial":lambda:execute(False)}

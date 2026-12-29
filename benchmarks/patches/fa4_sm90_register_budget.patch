@@ -1,0 +1,28 @@
+--- a/flash_attn/cute/interface.py
++++ b/flash_attn/cute/interface.py
+@@ -678,6 +678,7 @@
+     gather_bwd_recompute_p: bool = False,
+     *,
+     config: FwdConfig | MlaFwdConfig | None = None,
++    draftattn_sm90_registers: Optional[Tuple[int, int]] = None,
+ ) -> Tuple[
+     torch.Tensor, torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor]
+ ]:
+@@ -990,6 +991,17 @@
+             has_descale=has_descale,
+         ),
+     )
++    if draftattn_sm90_registers is not None:
++        from flash_attn.cute.config import Sm90Registers
++        if arch != 90 or block_sparse_tensors is None or (config.tile_m, config.tile_n) != (64, 64):
++            raise ValueError("DraftAttn register diagnostic requires SM90 Q64/K64 sparse forward")
++        mma_regs, producer_regs = draftattn_sm90_registers
++        if any(x < 24 or x > 256 or x % 8 for x in (mma_regs, producer_regs)):
++            raise ValueError("illegal whole-warpgroup register allocation")
++        # Kept in config, hence in fwd_codegen_config and the compile cache key.
++        # This changes only legal full-warpgroup budgets, never the sparse list.
++        config = replace(config, registers=Sm90Registers(mma=mma_regs, producer=producer_regs))
++
+     # The config is chosen; from here on the window only reaches the kernels, so use the clamped sides.
+     window_size_left, window_size_right = kernel_window_left, kernel_window_right
+     num_splits = config.num_splits
