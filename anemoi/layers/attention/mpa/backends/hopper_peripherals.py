@@ -31,7 +31,12 @@ def prepare_hopper_bf16_operands(query,key,value,indices,slot_valid,counts,*,
         raise ValueError("native BF16 packing requires Q64 and no low-bit preparation")
     # E1's pure-float traversal already ignores SmoothK (a quantization-only
     # transform). Pooling still uses the original narrowed FP16 values/order.
-    return hopper_peripherals().prepare(query,key,value,indices,slot_valid,counts,prefix_tokens,has_maxpool)
+    mode=os.environ.get("ANEMOI_HOPPER_PREPARATION","original")
+    if mode not in ("original","vector_fused"):
+        raise ValueError(f"unknown Hopper preparation {mode!r}; no fallback")
+    operations=hopper_peripherals()
+    operation=operations.prepare_vector if mode=="vector_fused" else operations.prepare
+    return operation(query,key,value,indices,slot_valid,counts,prefix_tokens,has_maxpool)
 
 
 def assemble_hopper_bf16_output(prefix,video,inverse,*,output_dtype,route_counts,query_block_size):

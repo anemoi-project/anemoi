@@ -30,7 +30,7 @@ def main():
     # the historical extension, environment or runtime is needed.
     snapshot=args.build_directory.resolve()/"source"
     shutil.copytree(ROOT/"csrc",snapshot/"csrc")
-    names=("sm90/hopper_peripheral_bindings.cpp","sm89/raster_preprocess.cu","sm89/output_assembly.cu")
+    names=("sm90/hopper_peripheral_bindings.cpp","sm89/raster_preprocess.cu","sm89/output_assembly.cu","sm90/hopper_vector_prepare.cu")
     sources=[snapshot/"csrc/attention/cuda"/x for x in names]
     hashes={str(p.relative_to(snapshot)):digest(p) for p in (snapshot/"csrc").rglob("*") if p.is_file()}
     source_hash=hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()

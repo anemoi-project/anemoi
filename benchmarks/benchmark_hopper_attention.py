@@ -77,7 +77,7 @@ def main():
                  sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,prefix_kv_precision="fp16",
                  prefix_query_precision="fp16",maxpool_weight=.2)
     base=dict(backend="hopper_native",mainloop="owned",producer_warps=0,stages=1,
-              overlap=False,inline_cta_target=3,index_prefetch=False,overlap_variant=0,prefix_backend="flash")
+              overlap=False,inline_cta_target=3,index_prefetch=False,overlap_variant=0,prefix_backend="flash",preparation="original")
     def candidate(**overrides):return {**base,**overrides}
     groups={"B0_bf16_input_fp16_inner":candidate(backend="legacy"),
             "C1_bf16_inline_stage1":candidate(),
@@ -97,6 +97,8 @@ def main():
             "C1_bf16_uniform_overlap_producer1_prefetch":candidate(stages=2,producer_warps=1,overlap=True,overlap_variant=7,index_prefetch=True)}
     for label,variant in (("reverse",8),("video_first",9),("stagger_issues",10)):
         groups[f"C1_bf16_uniform_overlap_{label}_prefetch"]=candidate(stages=2,overlap=True,overlap_variant=variant,index_prefetch=True)
+    for source in ("C1_bf16_uniform_overlap_prefetch","cuDNN_bf16_same_peripherals"):
+        groups[source+"_vector_prepare"]={**groups[source],"preparation":"vector_fused"}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
@@ -104,7 +106,7 @@ def main():
     def run(group):
         config=groups[group]
         os.environ.update(ANEMOI_SPARSE_BACKEND=config["backend"],ANEMOI_FP16_PREPARATION="native",
-                          ANEMOI_HOPPER_MAINLOOP=config["mainloop"],ANEMOI_HOPPER_PRODUCER_WARPS=str(config["producer_warps"]),
+                          ANEMOI_HOPPER_PREPARATION=config["preparation"],ANEMOI_HOPPER_MAINLOOP=config["mainloop"],ANEMOI_HOPPER_PRODUCER_WARPS=str(config["producer_warps"]),
                           ANEMOI_HOPPER_STAGES=str(config["stages"]),ANEMOI_HOPPER_ORDER="0",
                           ANEMOI_HOPPER_OVERLAP="1" if config["overlap"] else "0",
                           ANEMOI_HOPPER_INLINE_CTA_TARGET=str(config["inline_cta_target"]),

@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--manifest",type=Path,required=True)
     parser.add_argument("--legacy-binary",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--vector-fused",action="store_true")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     before=inventory()
@@ -27,6 +28,7 @@ def main():
     assert torch.cuda.get_device_capability()==(9,0)
     torch.ops.load_library(str(args.legacy_binary.resolve()))
     operations=load_hopper_peripherals(str(args.manifest.resolve()))
+    prepare=operations.prepare_vector if args.vector_fused else operations.prepare
     shape=(3,7,19)
     layout=materialize_ragged_2d_layout(torch.device("cuda"),frames=shape[0],height=shape[1],width=shape[2],logical_block=64,enable_anchors=False)
     cases=[]
@@ -35,7 +37,7 @@ def main():
             q,k,v=[torch.randn(2,prefix+3*7*19,2,d,device="cuda",dtype=torch.bfloat16).permute(0,2,1,3) for _ in range(3)]
             for maxpool in (False,True):
                 inputs=(q,k,v,layout.indices,layout.slot_valid,layout.counts,prefix)
-                prepared=operations.prepare(*inputs,maxpool)
+                prepared=prepare(*inputs,maxpool)
                 old=torch.ops.mixed_attention.prepare_h3_sm89_int8_operands(*inputs,64,False,maxpool,False)
                 pool_equal=all(torch.equal(prepared[i],old[i]) for i in (0,1,12,13))
                 pb=(prefix+63)//64
@@ -60,7 +62,22 @@ def main():
                       "bf16_packing_exact":packing_equal,"no_lowbit_payload":no_quantization,"bf16_assembly_exact":assembly_equal}
                 print(json.dumps(case),flush=True);cases.append(case)
                 if not all((pool_equal,packing_equal,no_quantization,assembly_equal)):raise AssertionError(case)
-    record={"scope":"peripheral mathematical gate, not complete Attention or performance", "cases":cases,
+    graph=torch.cuda.CUDAGraph()
+    for _ in range(2):warm=prepare(*inputs,True)
+    torch.cuda.synchronize()
+    with torch.cuda.graph(graph):captured=prepare(*inputs,True)
+    q.mul_(.7);k.mul_(.8);v.mul_(.9)
+    graph.replay();eager=prepare(*inputs,True)
+    graph_equal=all(torch.equal(a,b) for a,b in zip(captured,eager))
+    current=torch.cuda.current_stream();streams=[torch.cuda.Stream() for _ in range(2)]
+    outputs=[]
+    for stream in streams:
+        stream.wait_stream(current)
+        with torch.cuda.stream(stream):outputs.append(prepare(*inputs,True))
+    for stream in streams:current.wait_stream(stream)
+    stream_equal=all(torch.equal(a,b) for out in outputs for a,b in zip(out,eager))
+    if not graph_equal or not stream_equal:raise AssertionError("preparation graph/stream mismatch")
+    record={"scope":"peripheral mathematical gate, not complete Attention or performance", "cases":cases,"vector_fused":args.vector_fused,"graph_bitwise":graph_equal,"two_stream_bitwise":stream_equal,
             "manifest":json.loads(args.manifest.read_text()),"legacy_sha256":file_hash(args.legacy_binary),
             "occupancy_before":before,"occupancy_after":inventory()}
     args.output.parent.mkdir(parents=True,exist_ok=True)
