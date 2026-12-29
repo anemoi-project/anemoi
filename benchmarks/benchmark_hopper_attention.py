@@ -224,7 +224,7 @@ def main():
     best_dense=min(dense_times,key=dense_times.get)
     record["dense_denominator"]=best_dense
     record["bf16_same_card_attention_speedups"]={k:dense_times[best_dense]/v["median_event_span_ms"]
-        for k,v in record["timings"].items() if k in groups and groups[k]["backend"]=="hopper_native"}
+        for k,v in record["timings"].items() if k in groups and groups[k]["backend"] in ("hopper_native","hopper_cudnn")}
     record["dtype_note"]="B0 consumes BF16 model inputs but packs/executes FP16 internally. C1/cuDNN BF16 groups keep BF16 operands. Do not call their ratio pure same-arithmetic kernel optimization."
     if args.phase_repeats:
         from attention_phase_profile import profile_attention_components
@@ -242,9 +242,10 @@ def main():
     record["occupancy_after"]=inventory()
     if os.environ.get("ANEMOI_HOPPER_NATIVE_MANIFEST"):
         record["native_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_NATIVE_MANIFEST"]).read_text())
-    record["peripheral_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_PERIPHERAL_MANIFEST"]).read_text())
+    from anemoi.layers.attention.mpa.hopper_runtime import artifact_path
+    record["peripheral_manifest"]=json.loads(Path(artifact_path("peripheral")).read_text())
     if any(g["router"]!="original" or g["backend"]=="hopper_cudnn" for g in groups.values()):
-        record["router_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_ROUTER_MANIFEST"]).read_text())
+        record["router_manifest"]=json.loads(Path(artifact_path("router")).read_text())
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(record,indent=2)+"\n")
     print(json.dumps({"median_ms":{k:v["median_event_span_ms"] for k,v in record["timings"].items()},
