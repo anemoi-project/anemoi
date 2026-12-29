@@ -216,10 +216,10 @@ void assemble_fused_visual_text_output_kernel(
   }
 }
 
-template <typename PrefixT, typename OutputT, bool RouteAware>
+template <typename PrefixT, typename OutputT, bool RouteAware, typename VideoT=half>
 __global__ __launch_bounds__(kThreads) void assemble_h3_k64_output_kernel(
     const PrefixT* __restrict__ prefix_output_bhsd,
-    const half* __restrict__ video_output_bhsd,
+    const VideoT* __restrict__ video_output_bhsd,
     const int64_t* __restrict__ video_inverse_indices,
     OutputT* __restrict__ output_bshd,
     int64_t prefix_batch_stride,
@@ -291,9 +291,11 @@ __global__ __launch_bounds__(kThreads) void assemble_h3_k64_output_kernel(
         }
       } else {
         for (int64_t column = lane; column < dimension; column += kWarpSize) {
-          if constexpr (std::is_same_v<OutputT, half>) {
-            output_bshd[output_offset + column] =
-                video_output_bhsd[source_offset + column];
+          if constexpr (std::is_same_v<OutputT, VideoT>) {
+            output_bshd[output_offset + column] = video_output_bhsd[source_offset + column];
+          } else if constexpr (std::is_same_v<OutputT,half>) {
+            output_bshd[output_offset + column] = __float2half_rn(
+                __bfloat162float(video_output_bhsd[source_offset + column]));
           } else {
             output_bshd[output_offset + column] = __float2bfloat16_rn(
                 __half2float(video_output_bhsd[source_offset + column]));
@@ -304,10 +306,10 @@ __global__ __launch_bounds__(kThreads) void assemble_h3_k64_output_kernel(
   }
 }
 
-template <typename PrefixT, typename OutputT>
+template <typename PrefixT, typename OutputT, typename VideoT=half>
 void launch_h3_k64_output_assembly(
     const PrefixT* prefix_output_bhsd,
-    const half* video_output_bhsd,
+    const VideoT* video_output_bhsd,
     const int64_t* video_inverse_indices,
     OutputT* output_bshd,
     int64_t prefix_batch_stride,
@@ -328,7 +330,7 @@ void launch_h3_k64_output_assembly(
     int64_t grid_x,
     cudaStream_t stream) {
   if (route_aware) {
-    assemble_h3_k64_output_kernel<PrefixT, OutputT, true>
+    assemble_h3_k64_output_kernel<PrefixT, OutputT, true, VideoT>
         <<<grid_x, kThreads, 0, stream>>>(
         prefix_output_bhsd, video_output_bhsd, video_inverse_indices,
         output_bshd, prefix_batch_stride, prefix_head_stride,
@@ -336,7 +338,7 @@ void launch_h3_k64_output_assembly(
         heads, dimension, output_rows, low_counts, middle_counts, high_counts,
         route_rows, query_block_shift);
   } else {
-    assemble_h3_k64_output_kernel<PrefixT, OutputT, false>
+    assemble_h3_k64_output_kernel<PrefixT, OutputT, false, VideoT>
         <<<grid_x, kThreads, 0, stream>>>(
         prefix_output_bhsd, video_output_bhsd, video_inverse_indices,
         output_bshd, prefix_batch_stride, prefix_head_stride,
@@ -347,7 +349,7 @@ void launch_h3_k64_output_assembly(
 
 }  // namespace
 
-torch::Tensor assemble_h3_k64_output(
+template <typename VideoT> static torch::Tensor assemble_h3_output_impl(
     torch::Tensor prefix_output_bhsd,
     torch::Tensor video_output_bhsd_fp16,
     torch::Tensor video_inverse_indices,
@@ -372,8 +374,8 @@ torch::Tensor assemble_h3_k64_output(
           resolved_output_dtype == at::ScalarType::BFloat16,
       "H3 output dtype must be FP16 or BF16");
   TORCH_CHECK(
-      video_output_bhsd_fp16.scalar_type() == at::ScalarType::Half,
-      "video_output_bhsd_fp16 must be FP16");
+      video_output_bhsd_fp16.scalar_type() == (std::is_same_v<VideoT,half> ? at::ScalarType::Half : at::ScalarType::BFloat16),
+      "video output dtype must match the selected assembly operator");
   TORCH_CHECK(
       video_inverse_indices.scalar_type() == at::ScalarType::Long &&
           video_inverse_indices.dim() == 1,
@@ -498,9 +500,9 @@ torch::Tensor assemble_h3_k64_output(
       at::cuda::getCurrentCUDAStream(prefix_output_bhsd.get_device());
   if (prefix_output_bhsd.scalar_type() == at::ScalarType::Half &&
       resolved_output_dtype == at::ScalarType::Half) {
-    launch_h3_k64_output_assembly<half, half>(
+    launch_h3_k64_output_assembly<half, half, VideoT>(
         reinterpret_cast<const half*>(prefix_output_bhsd.data_ptr<at::Half>()),
-        reinterpret_cast<const half*>(video_output_bhsd_fp16.data_ptr<at::Half>()),
+        reinterpret_cast<const VideoT*>(video_output_bhsd_fp16.data_ptr()),
         video_inverse_indices.data_ptr<int64_t>(),
         reinterpret_cast<half*>(output.data_ptr<at::Half>()),
         prefix_output_bhsd.stride(0), prefix_output_bhsd.stride(1),
@@ -509,9 +511,9 @@ torch::Tensor assemble_h3_k64_output(
         middle_counts_ptr, high_counts_ptr, route_rows, query_block_shift,
         route_aware, grid_x, stream);
   } else if (prefix_output_bhsd.scalar_type() == at::ScalarType::Half) {
-    launch_h3_k64_output_assembly<half, __nv_bfloat16>(
+    launch_h3_k64_output_assembly<half, __nv_bfloat16, VideoT>(
         reinterpret_cast<const half*>(prefix_output_bhsd.data_ptr<at::Half>()),
-        reinterpret_cast<const half*>(video_output_bhsd_fp16.data_ptr<at::Half>()),
+        reinterpret_cast<const VideoT*>(video_output_bhsd_fp16.data_ptr()),
         video_inverse_indices.data_ptr<int64_t>(),
         reinterpret_cast<__nv_bfloat16*>(output.data_ptr<at::BFloat16>()),
         prefix_output_bhsd.stride(0), prefix_output_bhsd.stride(1),
@@ -520,10 +522,10 @@ torch::Tensor assemble_h3_k64_output(
         middle_counts_ptr, high_counts_ptr, route_rows, query_block_shift,
         route_aware, grid_x, stream);
   } else if (resolved_output_dtype == at::ScalarType::BFloat16) {
-    launch_h3_k64_output_assembly<__nv_bfloat16, __nv_bfloat16>(
+    launch_h3_k64_output_assembly<__nv_bfloat16, __nv_bfloat16, VideoT>(
         reinterpret_cast<const __nv_bfloat16*>(
             prefix_output_bhsd.data_ptr<at::BFloat16>()),
-        reinterpret_cast<const half*>(video_output_bhsd_fp16.data_ptr<at::Half>()),
+        reinterpret_cast<const VideoT*>(video_output_bhsd_fp16.data_ptr()),
         video_inverse_indices.data_ptr<int64_t>(),
         reinterpret_cast<__nv_bfloat16*>(output.data_ptr<at::BFloat16>()),
         prefix_output_bhsd.stride(0), prefix_output_bhsd.stride(1),
@@ -532,10 +534,10 @@ torch::Tensor assemble_h3_k64_output(
         middle_counts_ptr, high_counts_ptr, route_rows, query_block_shift,
         route_aware, grid_x, stream);
   } else {
-    launch_h3_k64_output_assembly<__nv_bfloat16, half>(
+    launch_h3_k64_output_assembly<__nv_bfloat16, half, VideoT>(
         reinterpret_cast<const __nv_bfloat16*>(
             prefix_output_bhsd.data_ptr<at::BFloat16>()),
-        reinterpret_cast<const half*>(video_output_bhsd_fp16.data_ptr<at::Half>()),
+        reinterpret_cast<const VideoT*>(video_output_bhsd_fp16.data_ptr()),
         video_inverse_indices.data_ptr<int64_t>(),
         reinterpret_cast<half*>(output.data_ptr<at::Half>()),
         prefix_output_bhsd.stride(0), prefix_output_bhsd.stride(1),
@@ -546,6 +548,21 @@ torch::Tensor assemble_h3_k64_output(
   }
   C10_CUDA_KERNEL_LAUNCH_CHECK();
   return output;
+}
+
+torch::Tensor assemble_h3_k64_output(
+    torch::Tensor prefix,torch::Tensor video,torch::Tensor inverse,
+    std::optional<at::ScalarType> dtype,std::optional<torch::Tensor> low,
+    std::optional<torch::Tensor> middle,std::optional<torch::Tensor> high,int64_t block) {
+  return assemble_h3_output_impl<half>(prefix,video,inverse,dtype,low,middle,high,block);
+}
+
+torch::Tensor assemble_h3_bf16_output(
+    torch::Tensor prefix,torch::Tensor video,torch::Tensor inverse,
+    std::optional<torch::Tensor> low,std::optional<torch::Tensor> middle,
+    std::optional<torch::Tensor> high,int64_t block) {
+  TORCH_CHECK(prefix.scalar_type()==at::kBFloat16,"BF16 Prefix output required");
+  return assemble_h3_output_impl<__nv_bfloat16>(prefix,video,inverse,at::kBFloat16,low,middle,high,block);
 }
 
 torch::Tensor assemble_video_text_output(
