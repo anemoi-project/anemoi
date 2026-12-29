@@ -6,6 +6,7 @@ synthetic or captured actual Attention, never a generation speedup measurement.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from contextlib import contextmanager
 import hashlib
 import json
@@ -108,6 +109,7 @@ def main():
     parser.add_argument("--sm90-port", action="store_true")
     parser.add_argument("--snapshot",type=Path,help="hash-verified actual raw H3 snapshot; explicit BF16-to-FP16 audit arm")
     parser.add_argument("--expected-snapshot-sha256")
+    parser.add_argument("--use-captured-frozen-route",action="store_true",help="frozen backend uses exact captured route; unmodified E2E keeps and reports device-local Router results separately")
     parser.add_argument("--skip-dense",action="store_true",help="Sparse-vs-Sparse audit only; no Dense speedup is inferred")
     parser.add_argument("--groups",nargs="+",choices=("E0c","retained","native","native_legacy_peripherals","native_prefix_cudnn","sm90_alias","sm90_split_kv"))
     args = parser.parse_args()
@@ -175,7 +177,9 @@ def main():
         baseline, cold = one_call(lambda: execute("native"))
     record["first_native_complete_attention"] = cold
     frozen = captured["route"]
+    backend_route=frozen
     record["frozen_route_sha256"] = route_digest(frozen)
+    record["local_router_route_sha256"]=record["frozen_route_sha256"]
     q, k, v, metadata, valid, kw = captured["operands"]
     scale = kw["softmax_scale"]
     record["packed_shapes"] = {"query": list(q.shape), "key": list(k.shape)}
@@ -187,7 +191,43 @@ def main():
         record["matches_original_captured_route"]=(torch.equal(counts,payload["counts"][:,:args.heads]) and
             torch.equal(ids[active],payload["indices"][:,:args.heads][active]))
         if not record["matches_original_captured_route"]:
-            raise AssertionError("FP16 original router differs from captured real H3 route; do not claim matched execution")
+            expected_counts=payload["counts"][:,:args.heads]
+            expected_ids=payload["indices"][:,:args.heads]
+            rows=counts.size(-1);capacity=ids.size(-1)
+            set_differences=0;different_rows=0
+            for head in range(args.heads):
+                actual_set=np.zeros((rows,capacity),dtype=np.bool_)
+                expected_set=np.zeros_like(actual_set)
+                for index,target,n in ((ids,actual_set,counts),(expected_ids,expected_set,expected_counts)):
+                    lengths=n[0,head].numpy()
+                    rr,ss=np.nonzero(np.arange(capacity)[None,:]<lengths[:,None])
+                    target[rr,index[0,head].numpy()[rr,ss]]=True
+                delta=actual_set!=expected_set
+                set_differences+=int(delta.sum());different_rows+=int(delta.any(axis=1).sum())
+            record["device_router_difference"]=dict(
+                differing_count_rows=int((counts!=expected_counts).sum()),
+                differing_selection_rows=different_rows,symmetric_difference_block_pairs=set_differences,
+                total_captured_block_pairs=int(expected_counts.sum()),
+                note="unmodified device-local router differs; frozen backend and E2E routes must be labeled separately")
+            diagnostic=args.output.with_suffix(".route_mismatch.json")
+            diagnostic.parent.mkdir(parents=True,exist_ok=True)
+            with diagnostic.open("x") as stream:json.dump(record,stream,indent=2)
+            if not args.use_captured_frozen_route:
+                raise AssertionError("device-local Router differs; diagnostic saved, strict paired admission rejected")
+        if args.use_captured_frozen_route:
+            pb=math.ceil(args.prefix/64)
+            metadata=native_sparse.ExplicitBlockMetadata(
+                payload["indices"][:,:args.heads].contiguous().cuda(),
+                payload["counts"][:,:args.heads].contiguous().cuda())
+            valid=payload["valid_key_counts"].contiguous().cuda()
+            logical=torch.zeros_like(frozen.block_ids)
+            video_counts=metadata.counts-pb
+            slots=torch.arange(logical.size(-1),device=logical.device)[None,None,None,:]
+            logical.copy_(torch.where(slots<video_counts[...,None],metadata.indices[...,pb:]-pb,0))
+            backend_route=replace(frozen,block_ids=logical,fp16_counts=video_counts)
+            record["frozen_route_sha256"]=route_digest(backend_route)
+            record["frozen_route_origin"]="exact captured H200 route, independent of device-local recomputation"
+            record["cross_device_e2e_route_comparability"]=record["matches_original_captured_route"]
         del counts,ids,active
     record["route_checks"] = {}
 
@@ -198,17 +238,17 @@ def main():
     def legacy_metadata():
         if capability==(9,0):
             ids,_,counts=executor.sm89_h3_materialize_route(
-                frozen.block_ids,frozen.nvfp4_counts,frozen.fp8_counts,frozen.fp16_counts,
+                backend_route.block_ids,backend_route.nvfp4_counts,backend_route.fp8_counts,backend_route.fp16_counts,
                 query_block=64,prefix_blocks=prefix_blocks,prefix_int8=False)
         else:
             ids,_,_,counts=executor.sm120_h3_materialize_route(
-                frozen.block_ids,frozen.nvfp4_counts,frozen.fp8_counts,frozen.fp16_counts,
+                backend_route.block_ids,backend_route.nvfp4_counts,backend_route.fp8_counts,backend_route.fp16_counts,
                 query_block_size=64,prefix_blocks=prefix_blocks,prefix_phase=2,
                 prefix_first=True,has_fp16=True)
         return ids,counts
 
     def native_metadata():
-        return native_sparse.lower_explicit_metadata(frozen.block_ids,frozen.fp16_counts,prefix_blocks)
+        return native_sparse.lower_explicit_metadata(backend_route.block_ids,backend_route.fp16_counts,prefix_blocks)
 
     if capability==(9,0):
         from anemoi.layers.attention.mpa.backends.sm89_k64 import _load_k64_ops
@@ -314,7 +354,7 @@ def main():
         "metadata_preparation":"actual executor materialization from the frozen original logical Router output, including allocation",
         "frozen_with_required_metadata":"actual per-call Metadata materialization plus backend; QKV and logical route already ready",
         "attention_e2e": "Dense entire original QKV attention; Sparse original packing/pooling/router/metadata/Prefix-query/assembly, synchronized current-stream event and host wall",
-        "route_comparison": "all Sparse arms bitwise checked against same frozen route; raw calls reuse exact same route; E2E includes original recomputation",
+        "route_comparison": "all E2E arms bitwise checked against local original Router; frozen calls use route with recorded frozen_route_sha256, which may be the exact captured H200 route; E2E includes unmodified local recomputation",
         "quality": "small sampled FP32 references only, no generation claim",
     }
     if args.nsys:
