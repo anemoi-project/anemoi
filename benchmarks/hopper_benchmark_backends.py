@@ -53,7 +53,12 @@ def fa4_interface(source_root):
 def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix):
     fwd,metadata_type,mask=fa4_interface(root)
     workspace=torch.empty_like(ids)
-    metadata=metadata_type(counts,workspace,block_size=(64,64))
+    # SM90's load-list JIT traces both branches even when the full list is
+    # absent. A real zero-count list avoids a None-index trace without adding
+    # any effective KV blocks. Its indices can alias masked storage because no
+    # full-list slot is ever consumed. This static zero tensor is reusable.
+    full_counts=torch.zeros_like(counts)
+    metadata=metadata_type(counts,workspace,full_counts,workspace,block_size=(64,64))
     def execute(overlap):
         materialize_explicit(ids,counts,prefix,workspace)
         out=torch.empty_like(q)
