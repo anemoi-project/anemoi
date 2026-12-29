@@ -41,14 +41,15 @@ def intersection(a, b):
     return total / 1e6
 
 
-def analyze(path):
+def analyze(path,candidate_prefixes=()):
     conn = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     strings = dict(conn.execute("SELECT id,value FROM StringIds"))
     ranges = [dict(row) for row in conn.execute("SELECT * FROM NVTX_EVENTS WHERE end IS NOT NULL")]
     for row in ranges:
         row["label"] = row["text"] or strings.get(row["textId"], "")
-    candidates = [r for r in ranges if r["label"].startswith(("C1_", "cuDNN_", "B0_", "B1_"))]
+    prefixes=("C1_", "cuDNN_", "B0_", "B1_",*candidate_prefixes)
+    candidates = [r for r in ranges if r["label"].startswith(prefixes)]
     phases = [r for r in ranges if r["label"].startswith("attention.phase.")]
     def correlated(table):
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
@@ -134,9 +135,10 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--sqlite",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--candidate-prefix",action="append",default=[],help="additional exact NVTX candidate prefix, e.g. frozen/ or attention/")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
-    result=analyze(args.sqlite)
+    result=analyze(args.sqlite,tuple(args.candidate_prefix))
     result.update(scope="actual correlated GPU kernel intervals; cross-stream phase sums overlap; not hardware utilization or uninstrumented E2E",
         sqlite=str(args.sqlite.resolve()),sqlite_sha256=hashlib.sha256(args.sqlite.read_bytes()).hexdigest(),
         script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
