@@ -177,8 +177,8 @@ def main():
         first_use_events.append((stage, ordinal, begin, end, wall))
         return result
 
-    if receipt["backend"] in ("cudnn","hopper_native"):
-        native_is_cudnn=receipt["backend"]=="cudnn" or receipt.get("hopper_mainloop")=="cudnn"
+    if receipt["backend"] in ("cudnn","hopper_native","hopper_cudnn"):
+        native_is_cudnn=receipt["backend"] in ("cudnn","hopper_cudnn") or receipt.get("hopper_mainloop")=="cudnn"
         native_attribute="cudnn_sparse_attention" if native_is_cudnn else "hopper_native_attention"
         native_module = importlib.import_module("anemoi.layers.attention.mpa.backends."+
                                                ("native_sparse" if native_is_cudnn else "hopper_native"))

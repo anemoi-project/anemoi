@@ -21,7 +21,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runtime-source", type=Path, required=True)
     parser.add_argument("--diffusers-runtime", type=Path)
-    parser.add_argument("--backend", choices=("legacy", "cudnn", "hopper_native"), required=True)
+    parser.add_argument("--backend", choices=("legacy", "cudnn", "hopper_native", "hopper_cudnn"), required=True)
+    parser.add_argument("--hopper-config",type=Path)
     parser.add_argument("--hopper-native-manifest",type=Path)
     parser.add_argument("--hopper-peripheral-manifest",type=Path)
     parser.add_argument("--hopper-stages",type=int,default=1)
@@ -45,9 +46,21 @@ def main():
     parser.add_argument("--diagnose-first-use", action="store_true")
     parser.add_argument("--prefix-sdpa", choices=("default", "flash", "cudnn", "fa4"), default="default")
     args = parser.parse_args()
+    release_config=None
+    if args.backend=="hopper_cudnn":
+        if args.hopper_config is None or args.preparation!="native":
+            raise ValueError("hopper_cudnn requires --hopper-config and --preparation native")
+        release_config=json.loads(args.hopper_config.read_text())
+        if release_config.get("schema_version")!=1 or release_config.get("architecture")!="sm_90a":
+            raise ValueError("invalid Hopper runtime config")
+        args.prefix_sdpa="fa4"
+        args.fa4_prefix_root=Path(release_config["fa4_root"])
+        args.hopper_mainloop="cudnn"
+        args.hopper_preparation="vector_fused"
+        args.hopper_prefix_schedule="after_prepare"
     fa4_source=None
     if args.prefix_sdpa=="fa4":
-        if args.backend!="hopper_native" or args.fa4_prefix_root is None:
+        if args.backend not in ("hopper_native","hopper_cudnn") or args.fa4_prefix_root is None:
             raise ValueError("FA4 Prefix requires explicit Hopper BF16 and pinned source")
         fa4_root=args.fa4_prefix_root.resolve(strict=True)
         fa4_commit=subprocess.check_output(["git","-C",str(fa4_root),"rev-parse","HEAD"],text=True).strip()
@@ -57,6 +70,15 @@ def main():
                      for p in sorted((fa4_root/"flash_attn/cute").rglob("*.py"))}}
     elif args.fa4_prefix_root is not None:raise ValueError("FA4 root supplied without FA4 Prefix")
     hopper_artifacts={}
+    if release_config:
+        for name in ("peripheral","router"):
+            path=Path(release_config[name+"_manifest"]).resolve(strict=True)
+            manifest=json.loads(path.read_text())
+            library=Path(manifest["library"]).resolve(strict=True)
+            if manifest["architecture"]!="sm_90a" or hashlib.sha256(library.read_bytes()).hexdigest()!=manifest["library_sha256"]:
+                raise ValueError(f"unverified Hopper {name}")
+            hopper_artifacts[name]={"manifest":str(path),"manifest_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+                                    "library":str(library),"library_sha256":manifest["library_sha256"]}
     if args.backend=="hopper_native":
         if args.preparation!="native":raise ValueError("Hopper BF16 requires native unquantized preparation")
         if args.hopper_stages not in (1,2,3) or args.hopper_producer_warps not in (0,1,4):raise ValueError("uncompiled Hopper configuration")
@@ -112,6 +134,10 @@ def main():
         sys.executable, policy["prepare_run"], "--source", str(template.parent), "--out", str(output),
     ], check=True)
     source = output / "source"
+    if release_config:
+        # Freeze configuration with this independent run, never reuse mutable
+        # environment defaults or edit a completed/running source snapshot.
+        save(source/"hopper_runtime.json",release_config)
     configuration = json.loads((source / "experiment_config.json").read_text())
     prepared_configuration = dict(configuration)
     if configuration.get("tp_world_size") != 1:
@@ -145,7 +171,7 @@ def main():
         "H3_MODEL_ROOT": configuration["checkpoint"],
         "ANEMOI_PREFIX_SDPA_BACKEND": args.prefix_sdpa,
     }
-    if hopper_artifacts:
+    if args.backend=="hopper_native":
         environment.update(ANEMOI_HOPPER_NATIVE_MANIFEST=hopper_artifacts["native"]["manifest"],
             ANEMOI_HOPPER_PERIPHERAL_MANIFEST=hopper_artifacts["peripheral"]["manifest"],
             ANEMOI_HOPPER_STAGES=str(args.hopper_stages),ANEMOI_HOPPER_PRODUCER_WARPS=str(args.hopper_producer_warps),
@@ -154,6 +180,8 @@ def main():
             ANEMOI_HOPPER_OVERLAP_VARIANT=str(args.hopper_overlap_variant),
             ANEMOI_HOPPER_OVERLAP="1" if args.hopper_overlap else "0",ANEMOI_HOPPER_ORDER="0",ANEMOI_HOPPER_MAINLOOP=args.hopper_mainloop,
             ANEMOI_HOPPER_PREPARATION=args.hopper_preparation,ANEMOI_HOPPER_PREFIX_SCHEDULE=args.hopper_prefix_schedule)
+    if release_config:
+        environment["ANEMOI_HOPPER_CONFIG"]=str(source/"hopper_runtime.json")
     if fa4_source:
         environment["ANEMOI_FA4_PREFIX_ROOT"]=fa4_source["root"]
         if "PYTHONPATH" in os.environ:environment["PYTHONPATH"]=os.environ["PYTHONPATH"]
@@ -168,7 +196,7 @@ def main():
         "requires_fresh_gpu_occupancy_and_memory_check": True,
     }
     if args.profile_native_call:
-        if args.backend not in ("cudnn","hopper_native") or args.profile_native_call < 2:
+        if args.backend not in ("cudnn","hopper_native","hopper_cudnn") or args.profile_native_call < 2:
             raise ValueError("profile a warmed native call numbered >=2")
         launch["argv"] += ["--profile-native-call", str(args.profile_native_call)]
     if args.diagnose_first_use:

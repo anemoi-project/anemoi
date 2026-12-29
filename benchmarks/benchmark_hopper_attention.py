@@ -140,12 +140,21 @@ def main():
     for source in tuple(groups):
         if groups[source]["mainloop"]=="owned" and groups[source]["overlap_variant"]==4:
             groups[source+"_mask_limit"]={**groups[source],"overlap_variant":11}
+    groups["Final_cuDNN"]=candidate(backend="hopper_cudnn",mainloop="cudnn")
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
         groups={name:groups[name] for name in args.candidates}
     def run(group):
         config=groups[group]
+        if config["backend"]=="hopper_cudnn":
+            # Exercise installed profile defaults, independent of environment
+            # mutations made by the explicit historical candidates below.
+            with patch.dict(os.environ,{"ANEMOI_SPARSE_BACKEND":"auto"}):
+                for key in ("ANEMOI_FP16_PREPARATION","ANEMOI_HOPPER_PREPARATION","ANEMOI_HOPPER_ROUTER",
+                            "ANEMOI_PREFIX_SDPA_BACKEND","ANEMOI_HOPPER_PREFIX_SCHEDULE"):
+                    os.environ.pop(key,None)
+                return executor.execute_ragged_attention(*inputs,**options)
         os.environ.update(ANEMOI_SPARSE_BACKEND=config["backend"],ANEMOI_FP16_PREPARATION="native",
                           ANEMOI_HOPPER_PREPARATION=config["preparation"],ANEMOI_HOPPER_MAINLOOP=config["mainloop"],ANEMOI_HOPPER_PRODUCER_WARPS=str(config["producer_warps"]),
                           ANEMOI_HOPPER_STAGES=str(config["stages"]),ANEMOI_HOPPER_ORDER="0",
@@ -231,9 +240,10 @@ def main():
             torch.cuda.nvtx.range_push(name);out=call();torch.cuda.nvtx.range_pop();del out
         torch.cuda.synchronize();torch.cuda.cudart().cudaProfilerStop()
     record["occupancy_after"]=inventory()
-    record["native_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_NATIVE_MANIFEST"]).read_text())
+    if os.environ.get("ANEMOI_HOPPER_NATIVE_MANIFEST"):
+        record["native_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_NATIVE_MANIFEST"]).read_text())
     record["peripheral_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_PERIPHERAL_MANIFEST"]).read_text())
-    if any(g["router"]!="original" for g in groups.values()):
+    if any(g["router"]!="original" or g["backend"]=="hopper_cudnn" for g in groups.values()):
         record["router_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_ROUTER_MANIFEST"]).read_text())
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(record,indent=2)+"\n")

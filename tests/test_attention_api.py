@@ -55,14 +55,16 @@ class AttentionAPITests(unittest.TestCase):
         self.assertNotIn("--attention-backend", generate_help)
         self.assertNotIn("--sparsity-schedule", generate_help)
 
-    def test_stable_attention_package_has_no_triton_import(self) -> None:
+    def test_only_explicit_metadata_adapter_imports_triton(self) -> None:
         package = Path(__file__).resolve().parents[1] / "anemoi/layers/attention"
         offenders = [
             path.relative_to(package).as_posix()
             for path in package.rglob("*.py")
             if "import triton" in path.read_text()
         ]
-        self.assertEqual(offenders, [])
+        # The cuDNN adapter uses one GPU-only metadata materializer. Attention
+        # computation remains cuDNN/native CUDA; no Triton attention fallback.
+        self.assertEqual(offenders, ["mpa/backends/native_sparse.py"])
 
     def test_nvfp4_calibration_defaults_and_rejects_invalid_scales(self) -> None:
         self.assertEqual(anemoi.NVFP4Calibration().scales, (1.0, 1.0, 1.0))

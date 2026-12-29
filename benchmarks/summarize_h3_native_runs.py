@@ -50,7 +50,7 @@ def summarize(root):
         complete_generation=result["scheduler_updates"] == 49,
         backend=status["backend"], actual_sparse_mainloop=status.get("actual_sparse_mainloop"),
         native_sparse_calls=status.get("native_sparse_calls"), commit=status["runtime_commit"],
-        sparse_precision="BF16" if status["backend"] == "hopper_native" else "FP16 historical inner operands",
+        sparse_precision="BF16" if status["backend"] in ("hopper_native","hopper_cudnn") else "FP16 historical inner operands",
         dense_sdpa_dispatches=status.get("dense_sdpa_dispatches", {}),
         preparation=status.get("hopper_preparation", status.get("preparation")),
         prefix_backend=status.get("prefix_sdpa_backend"),
