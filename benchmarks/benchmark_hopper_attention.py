@@ -52,6 +52,22 @@ def sampled_raw_reference(inputs,payload,output):
     return records
 
 
+def sampled_dense_reference(inputs,output):
+    """All original Keys, no Sparse mask, bounded FP32 query/head samples."""
+    q,k,v=inputs
+    rows=torch.tensor(sorted({0,q.size(1)//2,q.size(1)-1}),device=q.device)
+    records=[]
+    for head in sorted({0,q.size(2)//2,q.size(2)-1}):
+        logits=q[0,rows,head].float()@k[0,:,head].float().T*(q.size(-1)**-.5)
+        expected=logits.softmax(-1)@v[0,:,head].float()
+        actual=output[0,rows,head].float()
+        records.append(dict(head=head,max_abs=(actual-expected).abs().max().item(),
+            relative_l2=((actual-expected).norm()/expected.norm().clamp_min(1e-12)).item(),
+            fp32_pass=torch.allclose(actual,expected,atol=.08,rtol=.02)))
+    if not all(r["fp32_pass"] for r in records):raise AssertionError(records)
+    return records
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--snapshot",type=Path,required=True)
@@ -65,10 +81,11 @@ def main():
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     fa4_prefix_source=None
+    fa4_fwd=None
     if args.fa4_prefix_root:
         os.environ["ANEMOI_FA4_PREFIX_ROOT"]=str(args.fa4_prefix_root.resolve(strict=True))
         from anemoi.layers.attention.mpa.backends.fa4_hopper_prefix import load_prefix_fa4,prefix_fa4_provenance
-        load_prefix_fa4(os.environ["ANEMOI_FA4_PREFIX_ROOT"])
+        fa4_fwd=load_prefix_fa4(os.environ["ANEMOI_FA4_PREFIX_ROOT"])
         fa4_prefix_source=prefix_fa4_provenance()
     from anemoi.layers.attention.mpa import executor
     from anemoi.layers.attention.mpa.backends.native_sparse import lower_explicit_metadata
@@ -162,15 +179,27 @@ def main():
         print(json.dumps({"stage":"reference_pass","candidate":name,**timing}),flush=True)
     # Full Dense uses all original Keys, without sparse metadata or padding.
     # Both established optimized Torch backends are measured; report both.
+    dense_calls={}
     for name,backend in (("Dense_BF16_torch_flash",SDPBackend.FLASH_ATTENTION),
                          ("Dense_BF16_torch_cudnn",SDPBackend.CUDNN_ATTENTION)):
         def dense(backend=backend):
             with sdpa_kernel(backend):
                 return F.scaled_dot_product_attention(*(x.transpose(1,2) for x in inputs)).transpose(1,2).contiguous()
-        try:
-            out,timing=one_call(dense);del out
-            calls[name]=dense;record["first_call"][name]=timing
-        except Exception as exc:record["backend_rejections"][name]=str(exc)
+        dense_calls[name]=dense
+    if fa4_fwd is not None:
+        def dense_fa4():
+            return fa4_fwd(*inputs,softmax_scale=inputs[0].size(-1)**-.5,
+                           _arch=90,num_splits=1,return_lse=False)[0].contiguous()
+        dense_calls["Dense_BF16_fa4_sm90"]=dense_fa4
+    record["dense_sampled_fp32_reference"]={}
+    for name,dense in dense_calls.items():
+        try:out,timing=one_call(dense)
+        except Exception as exc:
+            record["backend_rejections"][name]=str(exc)
+            continue
+        record["dense_sampled_fp32_reference"][name]=sampled_dense_reference(inputs,out)
+        del out
+        calls[name]=dense;record["first_call"][name]=timing
     for call in calls.values():
         for _ in range(2):out=call();del out
     record["timings"]=alternating(calls,args.repeats)
