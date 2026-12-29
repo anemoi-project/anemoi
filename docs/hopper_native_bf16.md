@@ -74,7 +74,7 @@ satisfy alignment. Removing a redundant trailing1024-byte reserve permits the
 D128/Stages3 layout to fit two CTAs by shared-memory capacity. Actual register
 and occupancy results and performance still require each build's receipt.
 
-## Real-input results and rejected overlap
+## Initial real-input results and earlier overlap
 
 The update11/layer25 diagnostic captured original BF16 BSHD inputs and verified
 the historical fused packing bitwise at the actual Sparse execution point.
@@ -120,3 +120,51 @@ target3 versus4 and Flash versus cuDNN Dense Prefix with the owned mainloop
 unchanged. Neither candidate is a validated optimization until its numerical
 gate and complete Attention measurement pass. Historical H3 pilot regression
 (607.114s E0c versus632.675s cuDNN E3) remains unresolved at generation level.
+
+## PTXAS serialization root cause and repaired overlap
+
+The early overlap candidates above expressed asynchronous MMA in CUDA, but
+their machine code did not retain the intended pipeline. Full build logs contain
+PTXAS **info** C7514 (non-WGMMA accumulator access) and C7518 (branch-path WG.DP
+dependencies). D128 had149 registers/thread and no spill; SASS nevertheless
+placed wait0/fence between individual HGMMA instructions. Neither source-level
+async calls nor absence of compiler warnings was sufficient evidence.
+
+Commit `bd0fcd3` separates prologue, uniform steady state and drain. Physical MMA
+is issued even for zero-valid selected blocks, with P=0; empty rows still return
+zero/-inf. Compiler-only operand fences preserve the live ranges of asynchronous
+scores, output and register-source P without adding hardware WGMMA fences.
+The repaired function has no C7514/C7518. D128 static HGMMA groups are
+`[8,8,4,4]` with wait-group1, compared with the earlier nearly per-instruction
+serialization. `inspect_hopper_pipeline.py` preserves exact diagnostic and
+instruction evidence. These observations establish codegen, not hardware-counter
+utilization or a measured overlap percentage.
+
+On the same real layer25 frozen inputs,25 alternating calls measured serial
+LUT-prefetch50.3038ms, old K1/V2 overlap65.1614ms, repaired uniform
+overlap50.0160ms, and cuDNN including required ABI materialization45.9120ms.
+The repaired overlap is not yet a demonstrated winner over serial prefetch.
+Evidence:`evidence/hopper_native_bd0fcd3/frozen_uniform.json` and bounded Nsys.
+
+Separately,19 alternating **complete Attention** calls measured serial84.6096ms,
+serial LUT-prefetch78.2767ms, old overlap94.6227ms and cuDNN74.3040ms. Dense
+BF16 Flash1037.7063ms and cuDNN670.7643ms establish same-card owned speedup
+8.5691x and cuDNN9.0273x. All candidates reproduce captured routes and pass
+sampled FP32 references. GPU0 had no external process before/after, but clocks
+changed and GPU1 had another job: preserve the exploratory/stability qualification.
+Evidence:`evidence/hopper_native_95bfc39/attention_prefetch_pipelines.json`.
+
+Commit `53512b4` now combines the repaired overlap with warp-cooperative index
+and valid-length prefetch. Variant4 keeps the CTA sync; variant5 independently
+tests using completed WGMMA groups to release buffers without those CTA syncs.
+Both pass48 mathematical configurations,4 edges,18 long-window cases and
+Graph/two-stream gates, and preserve grouped HGMMA/wait1 without C75xx. Their
+Racecheck, complete-integration and production-shape performance gates are still
+pending at this checkpoint. No default dispatch has changed.
+
+Full-route analysis gives Video-only adjacent Jaccard0.3627 mean/0.36585 median,
+Counts43..268 with CV0.1673. Query group2/4/8 request-to-unique-block ratios
+1.4759/1.9478/2.7495 estimate potential reuse only. Count-based scheduling-tail
+models are not measured CTA lifetimes. L2/HBM/stall claims remain unavailable
+while Nsight Compute reports ERR_NVGPUCTRPERM. FA4 SM90 direct-LUT iteration,
+runtime scheduling and H100 real-device acceptance remain open work.
