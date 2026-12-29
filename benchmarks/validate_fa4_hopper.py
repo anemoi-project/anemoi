@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--fa4-root",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--smoke",action="store_true")
+    parser.add_argument("--block-mask",action="store_true")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     root=args.fa4_root.resolve(strict=True)
@@ -37,18 +38,19 @@ def main():
             for prefix in prefixes:
                 values=bf16_fixture(prefix,d,.071,batch=1 if args.smoke else 2,video_blocks=3)
                 expected,expected_lse=oracle(values)
-                calls=fa4_calls(root,*values)
+                calls=fa4_calls(root,*values,block_mask=args.block_mask)
                 for name,call in calls.items():
                     result={"dimension":d,"prefix":prefix,"candidate":name,**errors(*call(),expected,expected_lse)}
                     record["cases"].append(result)
                     print(json.dumps(result),flush=True)
                     if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
         if not args.smoke:
-            for name in ("C2_fa4_sm90_overlap","C2_fa4_sm90_serial"):
+            tag="blockmask_" if args.block_mask else ""
+            for name in (f"C2_fa4_sm90_{tag}overlap",f"C2_fa4_sm90_{tag}serial"):
                 values=bf16_fixture(65,128,.071,video_blocks=4)
-                call=fa4_calls(root,*values)[name]
+                call=fa4_calls(root,*values,block_mask=args.block_mask)[name]
                 other=bf16_fixture(129,128,.071,batch=2)
-                others=fa4_calls(root,*other)
+                others=fa4_calls(root,*other,block_mask=args.block_mask)
                 for _ in range(3):call()
                 torch.cuda.synchronize()
                 graph=torch.cuda.CUDAGraph()

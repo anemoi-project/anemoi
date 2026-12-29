@@ -1,0 +1,30 @@
+--- a/flash_attn/cute/mask.py
++++ b/flash_attn/cute/mask.py
+@@ -216,6 +216,27 @@
+                 else:
+                     seqlenk_col_limit_r2p = sm90_col_to_r2p_idx(seqlenk_col_limit)
+                     mask_r2p_lambda(acc_S_mn, lambda s: r2p_bitmask_below(seqlenk_col_limit_r2p, s))
++
++        elif const_expr(
++            not mask_causal and not mask_local and mask_mod is not None
++            and getattr(mask_mod, "_draftattn_block_valid", False)
++        ):
++            # DraftAttn Q64/K64: one valid-length gather for a whole K block,
++            # rather than invoking the generic modifier for every score.
++            # Prefix and Video Keys share exactly the same joint softmax.
++            assert self.tile_m == 64 and self.tile_n == 64
++            assert not self.swap_AB and self.qhead_per_kvhead_packgqa == 1
++            valid_count = aux_data.tensors[0][batch_idx, n_block]
++            col_limit = cutlass.min(valid_count, self.seqlen_k - n_block * self.tile_n)
++            col_limit_r2p = sm90_col_to_r2p_idx(col_limit - thr_col_offset)
++            mask_r2p_lambda(acc_S_mn, lambda s: r2p_bitmask_below(col_limit_r2p, s))
++            # Preserve the normal Query tail contract as well. The Anemoi
++            # adapter currently supplies physically block-aligned Q capacity.
++            if (m_block + 1) * self.tile_m > self.seqlen_q:
++                for r in cutlass.range_constexpr(cute.size(tScS_mn.shape[0])):
++                    if tScS_mn[r, 0][ROW] + m_block * self.tile_m >= self.seqlen_q:
++                        for col in cutlass.range_constexpr(cute.size(tScS_mn.shape[1])):
++                            acc_S_mn[r, col] = -Float32.inf
+ 
+         elif const_expr(
+             not mask_causal and not mask_local and mask_mod is not None

@@ -50,11 +50,24 @@ def fa4_interface(source_root):
         assert cute.size(batch.shape)==1 and cute.size(kidx.shape)==1
         return (kidx%64) < aux_tensors[0][batch[0],kidx[0]//64]
 
-    return _flash_attn_fwd,BlockSparseTensorsTorch,ragged_mask
+    @cute.jit
+    def ragged_block_mask(batch,head,qidx,kidx,seqlen_info,aux_tensors):
+        return (kidx%64) < aux_tensors[0][batch[0],kidx[0]//64]
+
+    # Only the isolated, recorded SM90 mask patch recognizes this marker.
+    # The fallback body spells out exactly the same mathematical mask.
+    ragged_block_mask._draftattn_block_valid=True
+    return _flash_attn_fwd,BlockSparseTensorsTorch,ragged_mask,ragged_block_mask
 
 
-def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix):
-    fwd,metadata_type,mask=fa4_interface(root)
+def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix,*,block_mask=False):
+    fwd,metadata_type,generic_mask,native_mask=fa4_interface(root)
+    if block_mask:
+        if "_draftattn_block_valid" not in (Path(root)/"flash_attn/cute/mask.py").read_text():
+            raise RuntimeError("FA4 block-valid candidate requires its isolated, recorded mask patch")
+        if q.size(1)!=k.size(1) or q.size(2)%64 or k.size(2)%64:
+            raise ValueError("FA4 block-valid candidate currently admits block-aligned MHA only")
+    mask=native_mask if block_mask else generic_mask
     workspace=torch.empty_like(ids)
     # SM90's load-list JIT traces both branches even when the full list is
     # absent. A real zero-count list avoids a None-index trace without adding
@@ -70,4 +83,5 @@ def fa4_calls(root,q,k,v,ids,counts,valid,scale,prefix):
                    _arch=90,mask_mod=mask,block_sparse_tensors=metadata,return_lse=True,
                    out=out.transpose(1,2),aux_tensors=[valid])
         return result[0].transpose(1,2),result[1]
-    return {"C2_fa4_sm90_overlap":lambda:execute(True),"C2_fa4_sm90_serial":lambda:execute(False)}
+    tag="blockmask_" if block_mask else ""
+    return {f"C2_fa4_sm90_{tag}overlap":lambda:execute(True),f"C2_fa4_sm90_{tag}serial":lambda:execute(False)}

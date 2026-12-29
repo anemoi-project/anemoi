@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--profile-repeats",type=int,default=3)
     parser.add_argument("--external",action="store_true")
     parser.add_argument("--fa4-root",type=Path)
+    parser.add_argument("--fa4-block-mask",action="store_true",help="add isolated SM90 block-valid mask candidates")
     parser.add_argument("--legacy-binary",type=Path)
     parser.add_argument("--port-binary",type=Path)
     parser.add_argument("--nsys",action="store_true")
@@ -148,9 +149,13 @@ def main():
                     ("interface.py","flash_fwd_sm90.py","block_sparse_utils.py","block_sparsity.py","mask.py")},
                 "quack_kernels_version":importlib.metadata.version("quack-kernels")}
             calls.update(fa4_calls(fa4_root,q,k,v,ids,counts,valid,scale,prefix))
+            if args.fa4_block_mask:
+                calls.update(fa4_calls(fa4_root,q,k,v,ids,counts,valid,scale,prefix,block_mask=True))
         except Exception as e:
             rejection={"error":str(e),"traceback":traceback.format_exc(limit=5)}
-            for name in ("C2_fa4_sm90_overlap","C2_fa4_sm90_serial"):
+            names=["C2_fa4_sm90_overlap","C2_fa4_sm90_serial"]
+            if args.fa4_block_mask:names.extend(("C2_fa4_sm90_blockmask_overlap","C2_fa4_sm90_blockmask_serial"))
+            for name in names:
                 record["candidate_rejections"][name]=rejection
             print(json.dumps({"stage":"FA4_initialization_rejected",**rejection}),flush=True)
     if args.candidates:
