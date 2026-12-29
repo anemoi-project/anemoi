@@ -27,7 +27,7 @@ sys.argv = [str(loader), str(OUTPUT / "loader_config.json")]
 namespace = {}
 try:
     marker = "\nmeasure={};events=[];input_hash={};counts={};stage_cache={}"
-    assert loader.read_text().count(marker) == 1
+    assert loader.read_text().count(marker) <= 1
     exec(compile(loader.read_text().split(marker)[0], str(loader), "exec"), namespace)
 finally:
     sys.argv = old_argv

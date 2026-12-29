@@ -31,7 +31,8 @@ old_argv = sys.argv
 sys.argv = [str(loader), str(OUTPUT / "loader_config.json")]
 try:
     marker = "\nmeasure={};events=[];input_hash={};counts={};stage_cache={}"
-    assert loader.read_text().count(marker) == 1
+    # Canonical preparation can already trim this file to its loader-only prefix.
+    assert loader.read_text().count(marker) <= 1
     exec(compile(loader.read_text().split(marker)[0], str(loader), "exec"), namespace)
 finally:
     sys.argv = old_argv
@@ -68,6 +69,16 @@ def digest(path):
 
 def tensor_hash(tensor):
     return hashlib.sha256(tensor.detach().contiguous().view(torch.uint8).cpu().numpy().tobytes()).hexdigest()
+
+
+def recover_native_state(saved, expected_hash):
+    # The standard artifact writer stores FP32. Recover only a bitwise-proven
+    # original dtype; fresh-noise dtype does not establish post-update dtype.
+    for dtype in (torch.float32, torch.bfloat16, torch.float16):
+        restored = saved.to(dtype)
+        if torch.equal(restored.float(), saved.float()) and tensor_hash(restored) == expected_hash:
+            return restored
+    raise RuntimeError("artifact cannot reconstruct the original native state hash")
 
 
 snapshots = []
@@ -124,10 +135,13 @@ Wrapper = namespace["MiniMaxH3DenoiseLoopWrapper"]
 def diagnostic_loop(self, components, state):
     block = self.get_block_state(state)
     assert len(block.timesteps) == 49 and block.latents.shape == (107856, 96)
-    for name in ("latents", "audio_latents"):
+    restored_dtypes = {}
+    for index, name in enumerate(("latents", "audio_latents")):
         original, saved = getattr(block, name), resume[name]
-        assert original.shape == saved.shape and original.dtype == saved.dtype
-        setattr(block, name, saved.to(original.device))
+        assert original.shape == saved.shape
+        restored = recover_native_state(saved, ORIGIN_RESULT["final_hash"][index])
+        restored_dtypes[name] = str(restored.dtype)
+        setattr(block, name, restored.to(original.device))
     assert [tensor_hash(block.latents), tensor_hash(block.audio_latents)] == ORIGIN_RESULT["final_hash"]
     assert components.scheduler.step_index is None and components.audio_scheduler.step_index is None
     index = 10
@@ -140,6 +154,7 @@ def diagnostic_loop(self, components, state):
               "native_sparse_calls": call_count, "completed_scheduler_updates": 0,
               "origin_run": str(ORIGIN), "snapshot_count": len(snapshots),
               "verifications": len(controller.records), "threshold": CONFIG["threshold"],
+              "restored_state_dtypes": restored_dtypes,
               "peak_allocated_bytes": torch.cuda.max_memory_allocated()}
     (OUTPUT / "capture_result.json").write_text(json.dumps(record, indent=2) + "\n")
     print(json.dumps(record), flush=True)
