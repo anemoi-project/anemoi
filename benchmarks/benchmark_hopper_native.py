@@ -100,7 +100,7 @@ def main():
                   for o in (0,1)})
     calls.update({f"C1_uniform_overlap_producer1_prefetch_order{o}":(lambda o=o:native(q,k,v,ids,counts,valid,scale,prefix,2,o,1,True,3,True,7))
                   for o in (0,1)})
-    for label,variant in (("reverse",8),("video_first",9),("stagger_issues",10)):
+    for label,variant in (("reverse",8),("video_first",9),("stagger_issues",10),("mask_limit",11)):
         calls[f"C1_uniform_overlap_{label}_prefetch_order0"]=(
             lambda variant=variant:native(q,k,v,ids,counts,valid,scale,prefix,2,0,0,True,3,True,variant))
     record["compiled_resources"]={f"stages{s}_producer{pw}":torch.ops.draftattn_hopper_native.resources(q,s,pw)
@@ -118,7 +118,7 @@ def main():
     record["compiled_resources"]["uniform_overlap_completion_prefetch"]=torch.ops.draftattn_hopper_native.resources(q,2,0,True,3,True,5)
     record["compiled_resources"]["uniform_overlap_unit_rescale_prefetch"]=torch.ops.draftattn_hopper_native.resources(q,2,0,True,3,True,6)
     record["compiled_resources"]["uniform_overlap_producer1_prefetch"]=torch.ops.draftattn_hopper_native.resources(q,2,1,True,3,True,7)
-    for label,variant in (("reverse",8),("video_first",9),("stagger_issues",10)):
+    for label,variant in (("reverse",8),("video_first",9),("stagger_issues",10),("mask_limit",11)):
         record["compiled_resources"][f"uniform_overlap_{label}_prefetch"]=torch.ops.draftattn_hopper_native.resources(q,2,0,True,3,True,variant)
     if args.legacy_binary:
         torch.ops.load_library(str(args.legacy_binary.resolve()))

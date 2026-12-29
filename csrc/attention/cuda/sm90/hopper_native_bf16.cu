@@ -499,11 +499,33 @@ template<class Tile> __device__ inline void compiler_tile_fence(Tile& tile) {
   }
 }
 
-template<class Scores,class Vec>
+// TK row-major16x16 fragments: even packed entries contain the top row,
+// odd entries the bottom row; x/y are adjacent columns. Hoist the lane's
+// first-column subtraction once, then compare against immediate offsets.
+// This follows the mask-limit idea isolated in the pinned cuDNN SM90 audit,
+// while preserving TK's actual operand layout and the complete original LUT.
+__device__ inline void mask_from_thread_limit(rt_fl<16,64>& scores,int valid) {
+  if(valid>=64) return;
+  const int limit=valid-2*(int(threadIdx.x)&3);
+  #pragma unroll
+  for(int j=0;j<rt_fl<16,64>::width;++j) {
+    #pragma unroll
+    for(int k=0;k<rt_fl<16,64>::packed_per_tile;++k) {
+      const float invalid=-CUDART_INF_F;
+      const int column=j*16+(k/2)*8;
+      auto& x=scores.tiles[0][j].data[k];
+      x.x=column<limit ? x.x : invalid;
+      x.y=column+1<limit ? x.y : invalid;
+    }
+  }
+}
+
+template<bool LeanMask=false,class Scores,class Vec>
 __device__ inline void uniform_online_softmax(Scores& scores,int valid,float scale2,
     Vec& maximum,Vec& norm,Vec& rescale,Vec& scaled_maximum) {
   copy(rescale,maximum);mul(rescale,rescale,scale2);
-  right_fill(scores,scores,valid,base_types::constants<float>::neg_infty());
+  if constexpr(LeanMask) mask_from_thread_limit(scores,valid);
+  else right_fill(scores,scores,valid,base_types::constants<float>::neg_infty());
   row_max(maximum,scores,maximum);
   mul(scores,scores,scale2);mul(scaled_maximum,maximum,scale2);
   // A zero-valid block before any valid block has max=-inf. Use zero only
@@ -562,7 +584,7 @@ template<bool Enabled> struct CtaInterval {
   }
 };
 
-template<int D,bool IndexPrefetch=false,bool ElideCompletedMmaSync=false,bool SkipUnitRescale=false,bool DedicatedProducer=false,bool TraceCtas=false,int Traversal=0,bool StaggerIssues=false>
+template<int D,bool IndexPrefetch=false,bool ElideCompletedMmaSync=false,bool SkipUnitRescale=false,bool DedicatedProducer=false,bool TraceCtas=false,int Traversal=0,bool StaggerIssues=false,bool LeanMask=false>
 __global__ __launch_bounds__(DedicatedProducer ? 160 : 128,DedicatedProducer ? 2 : 3)
 void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g) {
 #if defined(__CUDA_ARCH_FEAT_SM90_ALL)
@@ -662,7 +684,7 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
       tma::load_async(v[1],g.v,coord<Tile>{b,kh,id1,0},v_ready[1]);
     }
   }
-  uniform_online_softmax(scores,first_valid,scale2,maximum,norm,rescale,scaled_maximum);
+  uniform_online_softmax<LeanMask>(scores,first_valid,scale2,maximum,norm,rescale,scaled_maximum);
   copy(probabilities,scores);
   for(int i=1;i<count;++i) {
     int valid,lookahead_id=0,current_id=0;
@@ -704,7 +726,7 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
       tma::expect_bytes(k_ready,sizeof(Tile));
       tma::load_async(k[0],g.k,coord<Tile>{b,kh,next,0},k_ready);
     }
-    uniform_online_softmax(scores,valid,scale2,maximum,norm,rescale,scaled_maximum);
+    uniform_online_softmax<LeanMask>(scores,valid,scale2,maximum,norm,rescale,scaled_maximum);
     warpgroup::mma_async_wait();
     compiler_tile_fence(output);compiler_tile_fence(probabilities);
     if constexpr(!ElideCompletedMmaSync) warpgroup::sync(1);
@@ -738,6 +760,7 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
 template<int D,bool IndexPrefetch>
 auto select_uniform_overlap(int variant,bool trace_ctas=false) {
   if(trace_ctas) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,true>;
+  if(variant==11) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,false,0,false,true>;
   if(variant==10) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,false,0,true>;
   if(variant==9) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,false,2>;
   if(variant==8) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,false,1>;
@@ -802,7 +825,7 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   TORCH_CHECK(prefix>=0 && prefix<=k.size(2)/64 && std::isfinite(scale) && scale>0,"invalid Prefix/scale");
   TORCH_CHECK(stages>=1 && stages<=3 && (order==0 || order==1),"uncompiled pipeline/order requested");
   TORCH_CHECK(producer_warps==0 || producer_warps==1 || producer_warps==4,"producer_warps must be 0, 1 or 4");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=10 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=11 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==(overlap_variant==7 ? 1 : 0) && stages==2 : producer_warps==1 && stages>=2),"overlap variant requires its compiled producer/buffer configuration");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"CTA target4 requires inline producer0 without overlap");
   TORCH_CHECK(!index_prefetch || ((producer_warps==0 || (overlap && overlap_variant==7 && producer_warps==1)) && (!overlap || overlap_variant>=4) && inline_cta_target==3),"index prefetch requires inline target3 or uniform overlap");
@@ -854,7 +877,7 @@ std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_w
   TORCH_CHECK(props->major==9 && props->minor==0,"SM90 only");
   TORCH_CHECK(q.dim()==4 && (q.size(3)==64 || q.size(3)==128),"D64/D128 required");
   TORCH_CHECK(stages>=1 && stages<=3 && (producer_warps==0 || producer_warps==1 || producer_warps==4),"uncompiled resources requested");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=10 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=11 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==(overlap_variant==7 ? 1 : 0) && stages==2 : producer_warps==1 && stages>=2),"invalid overlap producer/stages");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"invalid CTA target");
   TORCH_CHECK(!index_prefetch || ((producer_warps==0 || (overlap && overlap_variant==7 && producer_warps==1)) && (!overlap || overlap_variant>=4) && inline_cta_target==3),"index prefetch requires inline target3 or uniform overlap");
