@@ -1,5 +1,115 @@
 # Native sparse attention optimization
 
+## Acceptance metric and current matched evidence
+
+The primary objective is `S_H200 >= S_5090`, where each S is that device's
+fastest validated Dense divided by Sparse at the **same timing level**.
+Old/new Sparse improvement is secondary. Kernel, complete Attention and full H3
+generation have independent denominators. Generation includes verification,
+rejection/replay, communication and synchronization; neither synthetic Attention
+nor the10-update pilot establishes generation speedup.
+
+`benchmarks/benchmark_matched_dense_sparse.py` generates identical FP16 raw QKV
+from bounded CPU PCG64 chunks, records SHA256, then uses the actual original
+spatial preparation, DraftMap and global pair router. Both physical devices'
+production input hashes and frozen active-route hashes match. Each Sparse arm
+checks exact route IDs/counts before timing. Raw backends reuse those frozen
+operands/routes, with separate explicit-SM120 and implicit-Prefix-SM90 ABIs.
+Dense attends to every real KV using exclusive Torch Flash or cuDNN SDPA; both
+are sampled against FP32 and the faster measured candidate supplies the
+denominator. No sparse mask, dtype conversion, math fallback or first JIT is
+included in the warm results. This is the fastest **tested** Dense candidate,
+not proof of the optimum across every available external implementation.
+
+First production-shape results, FP16, video107x24x42, H56,D128,Prefix1415:
+
+| Device / scope | Dense ms | E0c Sparse ms | Optimized Sparse ms | Dense / optimized Sparse |
+|---|---:|---:|---:|---:|
+| H200 / video-query backend GPU compute |636.514|86.493|42.990|14.806x|
+| RTX5090 / video-query backend GPU compute |1523.543|80.424|80.424|18.944x|
+| H200 / complete Attention |631.036|123.554|68.618|9.196x|
+| RTX5090 / complete Attention |1514.181|131.538|120.939|12.520x|
+
+The target is **not met** at either Attention level. The first row scopes sum
+actual GPU compute kernels inside raw backend calls (including cuDNN's small
+scheduler kernels), with three profiler repetitions; event spans are reported
+separately and are not called pure mainloop time. Complete Attention uses nine
+alternating event/wall samples and includes packing/pooling/router/metadata,
+Dense Prefix Query and output assembly. The tested devices were idle before
+launch, but other GPUs on each host were busy; these are exploratory results
+pending a formal load/clock-stability audit. Receipts live outside this repo in
+`optimization/evidence/gpu_tests/{h200,sm120}/matched_production_v1.json`.
+
+Reproduce with the appropriate isolated Python and visible GPU:
+
+```bash
+python benchmarks/benchmark_matched_dense_sparse.py \
+  --frames 107 --heads 56 --prefix 1415 --repeats 9 --profile-repeats 3 \
+  --output /new/evidence/matched.json
+```
+
+## Real H3 frozen-input diagnostic
+
+`capture_h3_sparse_operands.py` successfully captured layers1/25/50 of one real
+canonical Relay forward at effective update11, restoring the admitted E0c
+post-update10 state by exact hash. This completes ZERO scheduler updates and is
+not generation. Each5.42GB snapshot remains on H200 in
+`h3/real_operands_update11_v2`, with a SHA256 manifest. No QKV was copied to Mac.
+Layer50 contains rows selecting all1735 KV blocks; row-count tails are real.
+
+`replay_h3_sparse_operands.py` validates bounded real rows against FP32 and
+alternates old/new executors within one GPU process. Layer25 backend medians
+were96.287ms E0c and42.898ms cuDNN; compute-kernel medians86.832/44.832ms.
+cuDNN's first-call wall was1669.5ms, separately recorded. Layer50 also passed,
+with86.872/41.499ms compute medians. A bounded actual-H3 Nsight capture confirms
+the warmed `bsa_fwd_sm90` kernel at41.020ms. This supports a warmed Mainloop
+improvement, but does not resolve the historical pilot's end-to-end regression.
+
+The pilot's Sparse-core update9/10 totals were6.357/6.148s E0c versus
+29.757/3.737s E3. Initialization contributes a strong hypothesis; no part of
+that cold cost may be silently discarded. Full generation and actual native
+Dense dtype still require a new, instrumented model run.
+
+```bash
+python benchmarks/replay_h3_sparse_operands.py \
+  --snapshot /server/h3/real_operands_update11_v2/real_sparse_layer50.pt \
+  --repeats 9 --profile-repeats 3 --output /new/evidence/replay.json
+```
+
+Isolated `--tune-sm90` experiments do not patch installed packages. On real
+layer50, default/full-tile-TMA/Split2/Split4 backend medians were
+42.055/43.074/59.235/60.155ms. All18 small Prefix/output/natural-LSE references
+pass, but no tuning candidate demonstrated a win. Their private compilation
+caches prevent constructor-option experiments from reusing the default binary.
+
+## Opt-in Dense Prefix dispatch experiment
+
+Complete Attention profiling identifies about17ms of GPU compute in the
+original Dense Prefix Query, versus40ms in the sparse Mainloop. The opt-in
+`ANEMOI_PREFIX_SDPA_BACKEND=cudnn` uses exclusive cuDNN SDPA for this same Dense
+subproblem, preserving dtype, scale and all-valid-KV semantics. The default is
+unchanged; `flash` is also an explicit exclusive mode. Unsupported dispatch
+fails instead of falling back. No Sparse routes or joint video-query softmax
+are changed. cuDNN Prefix is experimental until repeated performance and H3
+quality admission; it is not automatically enabled by `ANEMOI_SPARSE_BACKEND`.
+
+Small integrated24-case FP32 references pass with exact IDs/counts; direct
+FP16/BF16 Prefix, changed-input CUDA Graph Replay and two-stream checks pass
+all16 cases. First production comparison: default69.539ms vs cuDNN Prefix
+67.279ms complete Attention; the Prefix kernel itself17ms ->9.956ms. Most of
+the Prefix work overlaps preparation, so its isolated savings do not translate
+one-for-one into Attention latency. Repeat validation is recorded separately.
+The independent11-repeat run measured69.841 ->67.510ms (1.0345x), output max
+absolute difference0.00003052 and exact route IDs/counts. This remains opt-in:
+the resulting H200 S=9.439x is still below the repeated5090 retained S=12.467x.
+
+```bash
+python benchmarks/validate_integrated_sparse.py --prefix-sdpa cudnn --output /new/integrated.json
+python benchmarks/validate_prefix_sdpa.py --output /new/streams_graph.json
+python benchmarks/benchmark_matched_dense_sparse.py --frames 107 --heads 56 \
+  --prefix 1415 --test-prefix-cudnn --output /new/matched_prefix.json
+```
+
 ## Baseline
 
 The optimization branch starts at upstream Anemoi

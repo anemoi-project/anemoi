@@ -47,9 +47,10 @@ def deterministic_inputs(shape):
 def select(group):
     capability = torch.cuda.get_device_capability()
     with patch.dict(os.environ, {
-        "ANEMOI_SPARSE_BACKEND": "cudnn" if group == "native" else "legacy",
+        "ANEMOI_SPARSE_BACKEND": "cudnn" if group.startswith("native") else "legacy",
         "ANEMOI_FP16_PREPARATION": "legacy" if group == "E0c" else "native",
         "ANEMOI_SM120_FP16_PREPARATION": "legacy" if group == "E0c" else "fused_max",
+        "ANEMOI_PREFIX_SDPA_BACKEND": "cudnn" if group.endswith("prefix_cudnn") else "default",
     }):
         if capability not in ((9, 0), (12, 0)):
             raise RuntimeError("requires validated SM90/SM120 source and binary")
@@ -100,6 +101,7 @@ def main():
     parser.add_argument("--profile-repeats", type=int, default=3)
     parser.add_argument("--nsys", action="store_true")
     parser.add_argument("--profile-attention", action="store_true")
+    parser.add_argument("--test-prefix-cudnn", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -158,6 +160,8 @@ def main():
         return route
 
     groups = ["E0c", "retained", "native"]
+    if args.test_prefix_cudnn:
+        groups.append("native_prefix_cudnn")
     for group in groups:
         with patch.object(executor, router_name, check_route):
             output = execute(group)

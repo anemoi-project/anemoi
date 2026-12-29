@@ -619,14 +619,27 @@ def _dense_prefix_sdpa(
     value_bshd: torch.Tensor,
 ) -> torch.Tensor:
     """Match Sol-H3's original-dtype dense prefix-query overwrite."""
+    mode = os.environ.get("ANEMOI_PREFIX_SDPA_BACKEND", "default")
+    if mode not in ("default", "flash", "cudnn"):
+        raise ValueError("ANEMOI_PREFIX_SDPA_BACKEND must be default, flash or cudnn")
 
-    return F.scaled_dot_product_attention(
-        query_bshd.permute(0, 2, 1, 3),
-        key_bshd.permute(0, 2, 1, 3),
-        value_bshd.permute(0, 2, 1, 3),
-        dropout_p=0.0,
-        is_causal=False,
-    )
+    def call():
+        return F.scaled_dot_product_attention(
+            query_bshd.permute(0, 2, 1, 3),
+            key_bshd.permute(0, 2, 1, 3),
+            value_bshd.permute(0, 2, 1, 3),
+            dropout_p=0.0,
+            is_causal=False,
+        )
+
+    if mode == "default":
+        return call()
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+    backend = SDPBackend.CUDNN_ATTENTION if mode == "cudnn" else SDPBackend.FLASH_ATTENTION
+    # Exclusive dispatch: unsupported versions/shapes fail, with no math fallback.
+    # Keep raw FP16/BF16 and dense Prefix semantics, independently of video BSA.
+    with sdpa_kernel(backend):
+        return call()
 
 
 def sm89_ragged_h3_attention(

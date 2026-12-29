@@ -39,7 +39,9 @@ def mathematical_reference(query, key, value, prefix, layout, route):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--prefix-sdpa", choices=("default", "flash", "cudnn"), default="default")
     args = parser.parse_args()
+    os.environ["ANEMOI_PREFIX_SDPA_BACKEND"] = args.prefix_sdpa
     from anemoi.layers.attention.mpa import executor
     from anemoi.layers.attention.mpa.layout import materialize_ragged_2d_layout
 
@@ -98,6 +100,7 @@ def main():
         "scope": "actual complete executor, spatial packing, original router, Prefix and assembly; small synthetic QKV",
         "gpu": torch.cuda.get_device_name(), "capability": list(capability),
         "source_root": str(ROOT), "torch_version": torch.__version__,
+        "prefix_sdpa_backend": args.prefix_sdpa,
         "reference": "FP32 masked QK/softmax/PV over actual original-router selections and original spatial token order",
         "cases": cases,
     }

@@ -21,9 +21,13 @@ def file_hash(path):
 
 
 def inventory():
-    return subprocess.check_output([
+    gpu = subprocess.check_output([
         "nvidia-smi", "--query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.free,clocks.sm,power.draw",
         "--format=csv,noheader"], text=True).strip()
+    processes = subprocess.check_output([
+        "nvidia-smi", "--query-compute-apps=gpu_uuid,pid,process_name,used_memory",
+        "--format=csv,noheader"], text=True).strip()
+    return {"gpus": gpu, "compute_processes": processes}
 
 
 def provenance(root):
@@ -37,6 +41,11 @@ def provenance(root):
             "nvidia-cudnn-frontend", "nvidia-cutlass-dsl", "triton", "numpy")},
         "cudnn_api": {"path": api.__file__, "sha256": file_hash(api.__file__)},
         "extensions": {str(p): file_hash(p) for p in (root / "anemoi/layers/attention/mpa").glob("*.so")},
+        "source_files": {str(p.relative_to(root)): file_hash(p) for p in (
+            root / "anemoi/layers/attention/mpa/executor.py",
+            root / "anemoi/layers/attention/mpa/backends/native_sparse.py",
+            Path(__file__),
+        )},
     }
 
 
