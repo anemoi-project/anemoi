@@ -746,6 +746,9 @@ def sm89_ragged_h3_attention(
 
     frames, height, width = video_shape
     current_stream = torch.cuda.current_stream(q_bshd.device)
+    prefix_schedule=os.environ.get("ANEMOI_HOPPER_PREFIX_SCHEDULE","original") if native_bf16 else "original"
+    if prefix_schedule not in ("original","after_prepare"):
+        raise ValueError(f"unknown Hopper Prefix schedule {prefix_schedule!r}; no fallback")
     prefix_stream = _sm89_prefix_stream(q_bshd.device)
     prefix_output = q_bshd[:, :0].permute(0, 2, 1, 3)
     if prefix_tokens:
@@ -757,7 +760,7 @@ def sm89_ragged_h3_attention(
                 prefix_q8, prefix_q_scale = prepare_prefix_q_int8(
                     q_bshd.permute(0, 2, 1, 3), prefix_tokens
                 )
-            else:
+            elif prefix_schedule=="original":
                 prefix_output = _dense_prefix_sdpa(q_bshd[:, :prefix_tokens], k_bshd, v_bshd)
     layout = materialize_ragged_2d_layout(
         q_bshd.device,
@@ -799,6 +802,11 @@ def sm89_ragged_h3_attention(
         has_maxpool=maxpool_weight != 0.0,
         quantize_operands=quantize_operands,
     )
+    if native_bf16 and prefix_tokens>0 and prefix_schedule=="after_prepare":
+        # The Prefix stream already waited on the input-ready point BEFORE
+        # packing. Only launch order changes: do not add a dependency on packing.
+        with torch.cuda.stream(prefix_stream):
+            prefix_output = _dense_prefix_sdpa(q_bshd[:, :prefix_tokens], k_bshd, v_bshd)
     _warmup_sync("single-load QKV/INT8 preparation", q_bshd.device)
     batch, heads, _, _ = q_packed.shape
     video_blocks = layout.counts.numel()

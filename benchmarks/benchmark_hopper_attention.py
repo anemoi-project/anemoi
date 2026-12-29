@@ -77,7 +77,7 @@ def main():
                  sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,prefix_kv_precision="fp16",
                  prefix_query_precision="fp16",maxpool_weight=.2)
     base=dict(backend="hopper_native",mainloop="owned",producer_warps=0,stages=1,
-              overlap=False,inline_cta_target=3,index_prefetch=False,overlap_variant=0,prefix_backend="flash",preparation="original")
+              overlap=False,inline_cta_target=3,index_prefetch=False,overlap_variant=0,prefix_backend="flash",preparation="original",prefix_schedule="original")
     def candidate(**overrides):return {**base,**overrides}
     groups={"B0_bf16_input_fp16_inner":candidate(backend="legacy"),
             "C1_bf16_inline_stage1":candidate(),
@@ -99,6 +99,9 @@ def main():
         groups[f"C1_bf16_uniform_overlap_{label}_prefetch"]=candidate(stages=2,overlap=True,overlap_variant=variant,index_prefetch=True)
     for source in ("C1_bf16_uniform_overlap_prefetch","cuDNN_bf16_same_peripherals"):
         groups[source+"_vector_prepare"]={**groups[source],"preparation":"vector_fused"}
+    for source in ("C1_bf16_uniform_overlap_prefetch","cuDNN_bf16_same_peripherals",
+                   "C1_bf16_uniform_overlap_prefetch_vector_prepare","cuDNN_bf16_same_peripherals_vector_prepare"):
+        groups[source+"_defer_prefix"]={**groups[source],"prefix_schedule":"after_prepare"}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
@@ -112,7 +115,7 @@ def main():
                           ANEMOI_HOPPER_INLINE_CTA_TARGET=str(config["inline_cta_target"]),
                           ANEMOI_HOPPER_INDEX_PREFETCH="1" if config["index_prefetch"] else "0",
                           ANEMOI_HOPPER_OVERLAP_VARIANT=str(config["overlap_variant"]),
-                          ANEMOI_PREFIX_SDPA_BACKEND=config["prefix_backend"])
+                          ANEMOI_PREFIX_SDPA_BACKEND=config["prefix_backend"],ANEMOI_HOPPER_PREFIX_SCHEDULE=config["prefix_schedule"])
         return executor.execute_ragged_attention(*inputs,**options)
     calls={name:(lambda name=name:run(name)) for name in groups}
     record={"scope":"complete Attention from actual raw H3 BF16 inputs to BSHD output; not generation",

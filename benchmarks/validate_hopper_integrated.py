@@ -20,6 +20,8 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--candidates",nargs="+",help="explicit subset; baseline is always run for exact route comparison")
+    parser.add_argument("--preparation",choices=("original","vector_fused"),default="original")
+    parser.add_argument("--prefix-schedule",choices=("original","after_prepare"),default="original")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa import executor
@@ -69,7 +71,9 @@ def main():
                                             "ANEMOI_HOPPER_OVERLAP_VARIANT":str(variant),
                                             "ANEMOI_HOPPER_INDEX_PREFETCH":"1" if prefetch else "0",
                                             "ANEMOI_HOPPER_INLINE_CTA_TARGET":str(ctas),
-                                            "ANEMOI_PREFIX_SDPA_BACKEND":prefix_backend}), \
+                                            "ANEMOI_PREFIX_SDPA_BACKEND":prefix_backend,
+                                            "ANEMOI_HOPPER_PREPARATION":args.preparation,
+                                            "ANEMOI_HOPPER_PREFIX_SCHEDULE":args.prefix_schedule}), \
                      patch.object(executor,"_route_sm89_probability",side_effect=capture):
                     out=executor.execute_ragged_attention(*inputs,prefix_tokens=prefix,video_shape=(1,24,42),layer=0,
                         query_block_size=64,sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,
@@ -80,7 +84,7 @@ def main():
                 same_route=all(torch.equal(a,b) for a,b in zip(reference_route,captured["route"]))
                 difference=out.float()-expected
                 result={"candidate":name,"prefix":prefix,"maxpool_weight":weight,"backend":backend,"mainloop":mainloop,"producer_warps":pw,"stages":stage,
-                        "overlap_variant":variant,"index_prefetch":prefetch,
+                        "overlap_variant":variant,"index_prefetch":prefetch,"preparation":args.preparation if backend=="hopper_native" else "legacy","prefix_schedule":args.prefix_schedule if backend=="hopper_native" else "original",
                         "inline_cta_target":ctas,"prefix_backend":prefix_backend,
                         "route_ids_counts_bitwise_equal":same_route,"output_dtype":str(out.dtype),
                         "fp32_output_pass":torch.allclose(out.float(),expected,atol=.08,rtol=.02),
