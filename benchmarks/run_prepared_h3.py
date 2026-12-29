@@ -71,6 +71,8 @@ def main():
     parser.add_argument("--experiment", type=Path, required=True)
     parser.add_argument("--check-dependencies-only", action="store_true")
     parser.add_argument("--profile-native-call", type=int, default=0)
+    parser.add_argument("--diagnose-first-use", action="store_true",
+                        help="record first two metadata/backend host and event spans, plus actual Dense SDPA dtypes")
     args = parser.parse_args()
     output = args.experiment.resolve(strict=True)
     receipt = json.loads((output / "native_preparation_receipt.json").read_text())
@@ -119,6 +121,7 @@ def main():
         "versions": {name: importlib.metadata.version(name) for name in
                      ("nvidia-cudnn-frontend", "nvidia-cutlass-dsl", "apache-tvm-ffi")},
         "dense_backend": "intentional torch SDPA FLASH_ATTENTION for identical Dense components; never Sparse fallback",
+        "prefix_sdpa_backend": receipt.get("prefix_sdpa", "default"),
         "pid": os.getpid(),
         "dependency_preflight": dependency_record,
     }
@@ -130,10 +133,50 @@ def main():
     write_status(output, record)
     started = time.perf_counter()
     native_module, original_native = None, None
+    original_lower, original_sdpa = None, None
+    first_use_events = []
+    if args.diagnose_first_use:
+        original_sdpa = torch.nn.functional.scaled_dot_product_attention
+        record["dense_sdpa_dispatches"] = {}
+
+        def tracked_sdpa(query, key, value, *extra, **keywords):
+            signature = json.dumps([str(query.dtype), list(query.shape), list(key.shape), list(value.shape)])
+            dispatch = record["dense_sdpa_dispatches"].setdefault(signature, {
+                "dtype": str(query.dtype), "query_shape": list(query.shape), "key_shape": list(key.shape),
+                "calls": 0, "flash_enabled": torch.backends.cuda.flash_sdp_enabled(),
+                "cudnn_enabled": torch.backends.cuda.cudnn_sdp_enabled(),
+            })
+            dispatch["calls"] += 1
+            return original_sdpa(query, key, value, *extra, **keywords)
+
+        torch.nn.functional.scaled_dot_product_attention = tracked_sdpa
+
+    def timed_enqueue(stage, ordinal, operation):
+        begin, end = [torch.cuda.Event(enable_timing=True) for _ in range(2)]
+        begin.record()
+        tick = time.perf_counter()
+        result = operation()
+        wall = time.perf_counter() - tick
+        end.record()
+        first_use_events.append((stage, ordinal, begin, end, wall))
+        return result
+
     if receipt["backend"] == "cudnn":
         native_module = importlib.import_module("anemoi.layers.attention.mpa.backends.native_sparse")
         original_native = native_module.cudnn_sparse_attention
         record["native_sparse_calls"] = 0
+        if args.diagnose_first_use:
+            original_lower = native_module.lower_explicit_metadata
+            record["metadata_calls"] = 0
+
+            def tracked_lower(*operands, **keywords):
+                record["metadata_calls"] += 1
+                operation = lambda: original_lower(*operands, **keywords)
+                if record["metadata_calls"] <= 2:
+                    return timed_enqueue("explicit_metadata", record["metadata_calls"], operation)
+                return operation()
+
+            native_module.lower_explicit_metadata = tracked_lower
 
         def tracked_native(*operands, **keywords):
             record["native_sparse_calls"] += 1
@@ -143,7 +186,11 @@ def main():
                 torch.cuda.cudart().cudaProfilerStart()
                 torch.cuda.nvtx.range_push("H3_native_cudnn_sparse_backend_call")
             try:
-                result = original_native(*operands, **keywords)
+                operation = lambda: original_native(*operands, **keywords)
+                if args.diagnose_first_use and record["native_sparse_calls"] <= 2:
+                    result = timed_enqueue("cudnn_backend", record["native_sparse_calls"], operation)
+                else:
+                    result = operation()
                 if capture:
                     torch.cuda.synchronize()
                     record["profiled_native_call"] = {
@@ -179,8 +226,20 @@ def main():
         record.update(status="FAILED", error_type=type(error).__name__, error=str(error)[:2000])
         raise
     finally:
+        if original_sdpa is not None:
+            torch.nn.functional.scaled_dot_product_attention = original_sdpa
         if original_native is not None:
             native_module.cudnn_sparse_attention = original_native
+        if original_lower is not None:
+            native_module.lower_explicit_metadata = original_lower
+        if first_use_events:
+            try:
+                torch.cuda.synchronize()
+                record["first_use_spans"] = [{"stage": stage, "ordinal": ordinal,
+                    "host_enqueue_wall_ms": wall * 1000, "event_span_ms": begin.elapsed_time(end)}
+                    for stage, ordinal, begin, end, wall in first_use_events]
+            except RuntimeError as error:
+                record["first_use_event_error"] = str(error)
         loaded_extensions = {}
         for name, module in list(sys.modules.items()):
             filename = getattr(module, "__file__", None)

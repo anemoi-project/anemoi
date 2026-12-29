@@ -30,6 +30,8 @@ def main():
                         help="one diagnostic update11 forward from a completed canonical10-update pilot")
     parser.add_argument("--profile-native-call", type=int, default=0,
                         help="capture one cuDNN backend call with the CUDA profiler API; exploratory timing only")
+    parser.add_argument("--diagnose-first-use", action="store_true")
+    parser.add_argument("--prefix-sdpa", choices=("default", "flash", "cudnn"), default="default")
     args = parser.parse_args()
     if args.dense_reference and (args.pilot or args.backend != "legacy" or args.preparation != "legacy"):
         raise ValueError("the full native Dense control requires legacy switches and no pilot")
@@ -96,6 +98,7 @@ def main():
         "ANEMOI_SPARSE_BACKEND": args.backend,
         "ANEMOI_FP16_PREPARATION": args.preparation,
         "H3_MODEL_ROOT": configuration["checkpoint"],
+        "ANEMOI_PREFIX_SDPA_BACKEND": args.prefix_sdpa,
     }
     if "CUDA_TOOLKIT_PATH" in os.environ:
         environment["CUDA_TOOLKIT_PATH"] = os.environ["CUDA_TOOLKIT_PATH"]
@@ -111,6 +114,8 @@ def main():
         if args.backend != "cudnn" or args.profile_native_call < 2:
             raise ValueError("profile a warmed cuDNN call numbered >=2")
         launch["argv"] += ["--profile-native-call", str(args.profile_native_call)]
+    if args.diagnose_first_use:
+        launch["argv"] += ["--diagnose-first-use"]
     save(output / "native_launch.json", launch)
     source_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in source.iterdir() if path.is_file()}
@@ -122,6 +127,7 @@ def main():
         "template_sha256": hashlib.sha256(template.read_bytes()).hexdigest(),
         "original_runtime_paths": original_pointers, "runtime_paths": pointers,
         "backend": args.backend, "preparation": args.preparation,
+        "prefix_sdpa": args.prefix_sdpa, "diagnose_first_use": args.diagnose_first_use,
         "scope": "one diagnostic update11 forward from admitted update10; no scheduler update or generation timing"
                  if diagnostic_source else
                  "matched native full49-update Dense reference; GPU gates still required"
