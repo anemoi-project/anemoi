@@ -63,11 +63,11 @@ _SM120_PREFIX_QUERY_PRECISIONS = ("auto", "fp16", "int8", "mxfp8", "nvfp4")
 
 def _sparse_execution_backend(query_block_size: int, pure_fp16: bool) -> str:
     backend = os.environ.get("ANEMOI_SPARSE_BACKEND", "legacy")
-    if backend not in ("legacy", "cudnn", "sm90"):
-        raise ValueError("ANEMOI_SPARSE_BACKEND must be legacy, cudnn or sm90")
-    if backend in ("cudnn", "sm90") and (query_block_size != 64 or not pure_fp16):
+    if backend not in ("legacy", "cudnn", "sm90", "hopper_native"):
+        raise ValueError("ANEMOI_SPARSE_BACKEND must be legacy, cudnn, sm90 or hopper_native")
+    if backend in ("cudnn", "sm90", "hopper_native") and (query_block_size != 64 or not pure_fp16):
         raise ValueError("native backend integration requires the original pure FP16 Q64 route and Prefix")
-    if backend == "sm90" and torch.cuda.get_device_capability() != (9, 0):
+    if backend in ("sm90", "hopper_native") and torch.cuda.get_device_capability() != (9, 0):
         raise RuntimeError("SM90 backend cannot run on other architectures")
     return backend
 
@@ -730,7 +730,10 @@ def sm89_ragged_h3_attention(
     preparation_mode = os.environ.get("ANEMOI_FP16_PREPARATION", "legacy")
     if preparation_mode not in ("legacy", "native"):
         raise ValueError("ANEMOI_FP16_PREPARATION must be legacy or native")
-    quantize_operands = preparation_mode == "legacy"
+    native_bf16 = execution_backend == "hopper_native"
+    if native_bf16 and any(x.dtype != torch.bfloat16 for x in (q_bshd,k_bshd,v_bshd)):
+        raise ValueError("hopper_native requires original BF16 inputs; no implicit cast or fallback")
+    quantize_operands = preparation_mode == "legacy" and not native_bf16
     if not quantize_operands and (
         ratios[0] != 0.0 or prefix_query_int8
         or (prefix_tokens > 0 and prefix_kv_int8) or query_block_size != 64
@@ -760,6 +763,10 @@ def sm89_ragged_h3_attention(
         logical_block=query_block_size,
         enable_anchors=enable_anchors,
     )
+    prepare_operation = prepare_h3_sm89_int8_operands
+    if native_bf16:
+        from .backends.hopper_peripherals import prepare_hopper_bf16_operands
+        prepare_operation = prepare_hopper_bf16_operands
     (
         q_pool,
         k_pool,
@@ -775,7 +782,7 @@ def sm89_ragged_h3_attention(
         k_mean,
         q_max_pool,
         k_max_pool,
-    ) = prepare_h3_sm89_int8_operands(
+    ) = prepare_operation(
         q_bshd.permute(0, 2, 1, 3),
         k_bshd.permute(0, 2, 1, 3),
         v_bshd.permute(0, 2, 1, 3),
@@ -833,7 +840,7 @@ def sm89_ragged_h3_attention(
     if moments:
         denominator = video_counts.to(torch.float32).view(1, 1, video_blocks, 1)
         q_second = (
-            q_packed.view(1, heads, video_blocks, query_block_size, -1)
+            q_packed.to(torch.float16).view(1, heads, video_blocks, query_block_size, -1)
             .float()
             .square_()
             .sum(dim=3)
@@ -842,7 +849,7 @@ def sm89_ragged_h3_attention(
             .contiguous()
         )
         k_second = (
-            key_video.view(1, heads, video_blocks, query_block_size, -1)
+            key_video.to(torch.float16).view(1, heads, video_blocks, query_block_size, -1)
             .float()
             .square_()
             .sum(dim=3)
@@ -911,6 +918,15 @@ def sm89_ragged_h3_attention(
         video_output, _ = sm90_q64_fp16_attention(
             q_packed, key_fp16, value_fp16, ids, fp16_counts, valid_k,
             scale=q_packed.size(-1) ** -0.5, prefix_blocks=prefix_blocks)
+    elif native_bf16:
+        from .backends.hopper_native import hopper_native_attention
+
+        video_output, _ = hopper_native_attention(
+            q_packed,key_fp16,value_fp16,ids,fp16_counts,valid_k,
+            scale=q_packed.size(-1) ** -0.5,prefix_blocks=prefix_blocks,
+            stages=int(os.environ.get("ANEMOI_HOPPER_STAGES","1")),
+            order=int(os.environ.get("ANEMOI_HOPPER_ORDER","0")),
+            producer_warps=int(os.environ.get("ANEMOI_HOPPER_PRODUCER_WARPS","0")))
     else:
         video_output, _ = native_k64_mixed_attention(
             q_packed,
@@ -931,7 +947,11 @@ def sm89_ragged_h3_attention(
     del q_packed, key_fp16, value_fp16, valid_k, ids
     current_stream.wait_stream(prefix_stream)
     prefix_output.record_stream(current_stream)
-    output = assemble_h3_k64_output(
+    assemble_operation = assemble_h3_k64_output
+    if native_bf16:
+        from .backends.hopper_peripherals import assemble_hopper_bf16_output
+        assemble_operation = assemble_hopper_bf16_output
+    output = assemble_operation(
         prefix_output,
         video_output,
         layout.inverse,

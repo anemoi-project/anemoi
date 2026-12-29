@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from sparse_benchmark_utils import inventory,file_hash
 from anemoi.layers.attention.mpa.backends.hopper_peripherals import load_hopper_peripherals
-from anemoi.layers.attention.mpa.ragged_2d import materialize_ragged_2d_layout
+from anemoi.layers.attention.mpa.layout import materialize_ragged_2d_layout
 
 
 def main():
