@@ -49,6 +49,26 @@ def provenance(root):
     }
 
 
+def implicit_prefix_indices(metadata, prefix_blocks):
+    """Convert once outside timing; counts still INCLUDE implicit Prefix stages."""
+    if prefix_blocks:
+        expected = torch.arange(prefix_blocks, device=metadata.indices.device, dtype=torch.int32)
+        if not torch.equal(metadata.indices[..., :prefix_blocks], expected.expand_as(metadata.indices[..., :prefix_blocks])):
+            raise ValueError("explicit metadata must begin with every Prefix block, in order")
+    ids = torch.full_like(metadata.indices, -999999)
+    ids[..., :ids.size(-1) - prefix_blocks] = metadata.indices[..., prefix_blocks:]
+    return ids
+
+
+def sm90_port_calls(query, key, value, metadata, valid, scale, prefix_blocks):
+    from anemoi.layers.attention.mpa.build_identity import import_native_extension
+    import_native_extension("sm90_fp16")
+    ids = implicit_prefix_indices(metadata, prefix_blocks)
+    return {name: (lambda separate=separate: torch.ops.anemoi_sm90.fp16_forward(
+        query, key, value, ids, metadata.counts, valid, scale, prefix_blocks, separate))
+        for name, separate in (("sm90_alias", False), ("sm90_split_kv", True))}
+
+
 def legacy_explicit_call(query, key, value, metadata, valid, scale, prefix_blocks):
     """Build once. SM90 normal ABI omits Prefix IDs; SM120 retains explicit IDs."""
     capability = torch.cuda.get_device_capability()
@@ -57,12 +77,7 @@ def legacy_explicit_call(query, key, value, metadata, valid, scale, prefix_block
         operation = _load_k64_ops().fp16_attention
         if "prefix_stages" not in str(operation._schema):
             raise RuntimeError("verified E0c Prefix ABI is required")
-        if prefix_blocks:
-            expected = torch.arange(prefix_blocks, device=query.device, dtype=torch.int32)
-            if not torch.equal(metadata.indices[..., :prefix_blocks], expected.expand_as(metadata.indices[..., :prefix_blocks])):
-                raise ValueError("explicit metadata must begin with every Prefix block, in order")
-        ids = torch.full_like(metadata.indices, -999999)
-        ids[..., :ids.size(-1) - prefix_blocks] = metadata.indices[..., prefix_blocks:]
+        ids = implicit_prefix_indices(metadata, prefix_blocks)
         return lambda: operation(query, key, value, ids, metadata.counts, valid, scale, prefix_blocks)
     if capability == (12, 0):
         from anemoi.layers.attention.mpa.backends.sm120_q64 import _load_ops

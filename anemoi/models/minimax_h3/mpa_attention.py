@@ -603,7 +603,7 @@ class H3MPAAttention:
             )
         else:
             raise RuntimeError(
-                "native MiniMax-H3 MPA requires SM89 or SM120, "
+                "native MiniMax-H3 MPA requires SM89, SM90 or SM120, "
                 f"got SM{capability[0]}{capability[1]}"
             )
         return output.squeeze(0)

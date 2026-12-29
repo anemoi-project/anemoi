@@ -11,7 +11,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from sparse_benchmark_utils import (alternating, file_hash, inventory, kernel_profiles,
-    legacy_explicit_call, one_call, provenance, sampled_reference)
+    legacy_explicit_call, one_call, provenance, sampled_reference, sm90_port_calls)
 
 
 def main():
@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--profile-repeats", type=int, default=3)
     parser.add_argument("--nsys", action="store_true")
     parser.add_argument("--tune-sm90", action="store_true")
+    parser.add_argument("--sm90-port", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -52,6 +53,8 @@ def main():
     if args.tune_sm90:
         from sm90_cudnn_experiments import variants
         calls.update(variants(q, k, v, metadata, valid, scale, payload["allow_empty"]))
+    if args.sm90_port:
+        calls.update(sm90_port_calls(q, k, v, metadata, valid, scale, (args.prefix + 63) // 64))
     record["first_call_in_process"] = {}
     record["sampled_fp32_reference"] = {}
     # Preserve cold wall costs, including JIT; never count them as pure GPU mainloop.

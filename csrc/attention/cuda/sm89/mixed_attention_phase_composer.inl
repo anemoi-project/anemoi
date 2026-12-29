@@ -521,6 +521,12 @@
     HalfQKVSmem<HeadDim> smem_q16(smem);
     HalfQKVSmem<HeadDim> smem_kv16(
         smem + kCtaQ * HeadDim * sizeof(half));
+#if defined(MPA_SM90_LAYOUT) && MPA_SM90_SEPARATE_V
+    HalfQKVSmem<HeadDim> smem_v16(
+        smem + sm90::Fp16Layout<HeadDim, kCtaQ, true>::v_offset);
+#else
+    auto& smem_v16 = smem_kv16;
+#endif
 
     constexpr uint32_t half_line_lanes = 8;
     constexpr uint32_t half_lines_per_warp = 4;
@@ -624,6 +630,23 @@
         cp_async::wait_group<0>();
         __syncthreads();
 
+#if defined(MPA_SM90_LAYOUT) && MPA_SM90_SEPARATE_V
+        // Test separate Q/K/V on Hopper's larger shared-memory capacity.
+        // Occupancy and latency still require measurement. Issue V before
+        // QK; keep original MMA/softmax arithmetic and wait before PV.
+        const uint32_t early_v_row =
+            absolute_stage * kCtaK + kCtaK / num_warps * warp_id + lane_id / half_line_lanes;
+        half* early_v = v16 + ((batch_id * num_kv_heads + kv_head) * kv_len + early_v_row) *
+            HeadDim + (lane_id % half_line_lanes) * kPackHalf;
+        uint32_t early_v_offset = smem_v16.get_permuted_offset(
+            warp_id * half_lines_per_warp * kv_half_smem_iters_col + lane_id / half_line_lanes,
+            lane_id % half_line_lanes);
+        load_global_to_share<half_line_lanes, half_lines_per_warp, half_smem_iters_row,
+            kv_half_smem_iters_col, SwizzleMode::k128B, HeadDim / kPackHalf, kCtaK>(
+            early_v, early_v_offset, HeadDim, smem_v16, early_v_row, kv_len);
+        cp_async::commit_group();
+#endif
+
         float rs[num_tiles_q][num_tiles_k][8];
         uint32_t q_offset = q_smem_mma;
         uint32_t k_offset = kv_smem_mma;
@@ -657,6 +680,7 @@
 #endif
         }
 
+#if !defined(MPA_SM90_LAYOUT) || !MPA_SM90_SEPARATE_V
         __syncthreads();
         half* v_lane =
             v16 + ((batch_id * num_kv_heads + kv_head) * kv_len +
@@ -678,6 +702,7 @@
             HeadDim / kPackHalf, kCtaK>(
             v_lane, v_smem_load, HeadDim, smem_kv16, v_load_row, kv_len);
         cp_async::commit_group();
+#endif
 
         update_mdo<
             num_tiles_q, num_tiles_k, num_tiles_v, false, false, false>(
@@ -690,7 +715,7 @@
         compute_fp16_sv_stage_tilewise<
             0, num_tiles_q, num_tiles_k, num_tiles_v,
             SwizzleMode::k128B, HeadDim / kPackHalf>(
-            smem_kv16, rs, ro);
+            smem_v16, rs, ro);
         __syncthreads();
       }
     }

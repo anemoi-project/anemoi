@@ -24,8 +24,9 @@ def _requested_components() -> set[str]:
     aliases = {
         "attention": ("sm89",),
         "sm120": ("sm89", "sm120_q64"),
+        "sm90": ("sm89", "sm90_fp16"),
     }
-    known = {"sm89", "sm120_q64", *aliases}
+    known = {"sm89", "sm120_q64", "sm90_fp16", *aliases}
     unknown = requested - known
     if unknown:
         raise RuntimeError(
@@ -45,7 +46,11 @@ def _extensions():
         return [], {}
 
     components = _requested_components()
-    default_arch = "12.0a" if "sm120_q64" in components else "8.9"
+    default_arch = (
+        "12.0a" if "sm120_q64" in components
+        else "9.0" if "sm90_fp16" in components
+        else "8.9"
+    )
     os.environ["TORCH_CUDA_ARCH_LIST"] = os.environ.get(
         "MPA_CUDA_ARCH_LIST",
         os.environ.get(
@@ -169,6 +174,20 @@ def _extensions():
                 },
             )
         )
+
+    if "sm90_fp16" in components:
+        attention = ROOT / "csrc/attention/cuda"
+        sm90 = attention / "sm90"
+        modules.append(CUDAExtension(
+            name="anemoi.layers.attention.mpa._cuda_sm90_fp16",
+            sources=[_source(sm90 / name) for name in ("bindings.cpp", "alias.cu", "split_kv.cu")],
+            include_dirs=[str(attention), str(attention / "sm89"), str(sm90)],
+            extra_compile_args={
+                "cxx": ["-O3", "-std=c++17"],
+                "nvcc": ["-O3", "-std=c++17", "-U__CUDA_NO_HALF_OPERATORS__",
+                         "-U__CUDA_NO_HALF_CONVERSIONS__", "--use_fast_math", "-lineinfo", "-Xptxas=-v"],
+            },
+        ))
 
     return modules, {"build_ext": BuildExtension}
 

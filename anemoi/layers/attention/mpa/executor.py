@@ -63,10 +63,12 @@ _SM120_PREFIX_QUERY_PRECISIONS = ("auto", "fp16", "int8", "mxfp8", "nvfp4")
 
 def _sparse_execution_backend(query_block_size: int, pure_fp16: bool) -> str:
     backend = os.environ.get("ANEMOI_SPARSE_BACKEND", "legacy")
-    if backend not in ("legacy", "cudnn"):
-        raise ValueError("ANEMOI_SPARSE_BACKEND must be legacy or cudnn")
-    if backend == "cudnn" and (query_block_size != 64 or not pure_fp16):
-        raise ValueError("cuDNN integration requires the original pure FP16 Q64 route and Prefix")
+    if backend not in ("legacy", "cudnn", "sm90"):
+        raise ValueError("ANEMOI_SPARSE_BACKEND must be legacy, cudnn or sm90")
+    if backend in ("cudnn", "sm90") and (query_block_size != 64 or not pure_fp16):
+        raise ValueError("native backend integration requires the original pure FP16 Q64 route and Prefix")
+    if backend == "sm90" and torch.cuda.get_device_capability() != (9, 0):
+        raise RuntimeError("SM90 backend cannot run on other architectures")
     return backend
 
 
@@ -677,7 +679,7 @@ def sm89_ragged_h3_attention(
     ):
         raise ValueError("Q/K/V must be same-dtype CUDA [1,S,H,D], D in {64,128}")
     if torch.cuda.get_device_capability(q_bshd.device) not in ((8, 9), (9, 0)):
-        raise RuntimeError("the released native path requires SM89")
+        raise RuntimeError("the original native path requires SM89 or its SM90 port")
     if query_block_size not in (64, 128):
         raise ValueError("query_block_size must be 64 or 128")
     if type(prefix_tokens) is not int or not 0 <= prefix_tokens < q_bshd.size(1):
@@ -903,6 +905,12 @@ def sm89_ragged_h3_attention(
             allow_empty=prefix_blocks == 0,
         )
         del native_metadata
+    elif execution_backend == "sm90":
+        from .backends.sm90_q64 import sm90_q64_fp16_attention
+
+        video_output, _ = sm90_q64_fp16_attention(
+            q_packed, key_fp16, value_fp16, ids, fp16_counts, valid_k,
+            scale=q_packed.size(-1) ** -0.5, prefix_blocks=prefix_blocks)
     else:
         video_output, _ = native_k64_mixed_attention(
             q_packed,
@@ -1383,7 +1391,7 @@ def execute_ragged_attention(
             maxpool_weight=maxpool_weight,
             enable_anchors=False,
         )
-    raise RuntimeError("Anemoi attention requires SM89 or SM120")
+    raise RuntimeError("Anemoi attention requires SM89, SM90 or SM120")
 
 
 __all__ = [

@@ -21,7 +21,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from sparse_benchmark_utils import (alternating, file_hash, inventory, kernel_profiles,
-    legacy_explicit_call, one_call, provenance, sampled_reference)
+    legacy_explicit_call, one_call, provenance, sampled_reference, sm90_port_calls)
 
 
 def deterministic_inputs(shape):
@@ -47,7 +47,8 @@ def deterministic_inputs(shape):
 def select(group):
     capability = torch.cuda.get_device_capability()
     with patch.dict(os.environ, {
-        "ANEMOI_SPARSE_BACKEND": "cudnn" if group.startswith("native") else "legacy",
+        "ANEMOI_SPARSE_BACKEND": "sm90" if group.startswith("sm90_") else "cudnn" if group.startswith("native") else "legacy",
+        "ANEMOI_SM90_LAYOUT": "split_kv" if group == "sm90_split_kv" else "alias",
         "ANEMOI_FP16_PREPARATION": "legacy" if group == "E0c" else "native",
         "ANEMOI_SM120_FP16_PREPARATION": "legacy" if group == "E0c" else "fused_max",
         "ANEMOI_PREFIX_SDPA_BACKEND": "cudnn" if group.endswith("prefix_cudnn") else "default",
@@ -102,6 +103,7 @@ def main():
     parser.add_argument("--nsys", action="store_true")
     parser.add_argument("--profile-attention", action="store_true")
     parser.add_argument("--test-prefix-cudnn", action="store_true")
+    parser.add_argument("--sm90-port", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -162,6 +164,8 @@ def main():
     groups = ["E0c", "retained", "native"]
     if args.test_prefix_cudnn:
         groups.append("native_prefix_cudnn")
+    if args.sm90_port:
+        groups.extend(("sm90_alias", "sm90_split_kv"))
     for group in groups:
         with patch.object(executor, router_name, check_route):
             output = execute(group)
@@ -194,6 +198,8 @@ def main():
     record["dense_sampled_fp32_reference"] = dense_validations
     raw = {"E0c": legacy_explicit_call(q, k, v, metadata, valid, scale, math.ceil(args.prefix / 64)),
            "native": lambda: native(q, k, v, metadata, valid, **kw)}
+    if args.sm90_port:
+        raw.update(sm90_port_calls(q, k, v, metadata, valid, scale, math.ceil(args.prefix / 64)))
     record["sparse_sampled_fp32_reference"] = {}
     for name, call in raw.items():
         output, lse = call()

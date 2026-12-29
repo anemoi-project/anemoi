@@ -1,0 +1,6 @@
+#define MPA_SM90_SEPARATE_V 0
+#define MPA_ATTENTION_KERNEL_ENTRY mixed_attention_sm90_q64_fp16_alias_kernel
+#define MPA_ATTENTION_LAUNCH_ENTRY launch_sm90_q64_fp16_alias
+#define MPA_SM90_LAUNCH_NAME launch_sm90_q64_fp16_alias
+#define MPA_SM90_PUBLIC_LAUNCH launch_alias
+#include "kernel_impl.cuh"

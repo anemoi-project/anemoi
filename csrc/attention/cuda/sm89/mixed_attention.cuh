@@ -40,6 +40,9 @@
 #include "primitives/permuted_smem.cuh"
 #include "primitives/qattn/attn_utils.cuh"
 #include "attention_decl.cuh"
+#if defined(MPA_SM90_LAYOUT)
+#include "../sm90/layout.cuh"
+#endif
 
 #ifndef MPA_DENSE_SEQUENTIAL
 #define MPA_DENSE_SEQUENTIAL 0
@@ -104,7 +107,11 @@ using LowQKSmem = smem_t<
 using LowVSmem = smem_t<SwizzleMode::k64B, kCtaK / kPackFp8>;
 
 template <uint32_t HeadDim>
+#if defined(MPA_SM90_LAYOUT)
+using HalfQKVSmem = typename sm90::Fp16Layout<HeadDim, kCtaQ, MPA_SM90_SEPARATE_V>::tile;
+#else
 using HalfQKVSmem = smem_t<SwizzleMode::k128B, HeadDim / kPackHalf>;
+#endif
 
 template <uint32_t HeadDim>
 using OutputSmem = smem_t<SwizzleMode::k128B, HeadDim / kPackHalf>;
@@ -558,7 +565,11 @@ void MPA_ATTENTION_KERNEL_ENTRY(
   constexpr uint32_t low_qk_inner = HeadDim / kMmaInt8K;
   constexpr uint32_t half_qk_inner = HeadDim / kMmaHalfK;
 
+#if defined(MPA_SHARED_ALIGNMENT)
+  extern __shared__ __align__(MPA_SHARED_ALIGNMENT) int8_t smem[];
+#else
   extern __shared__ int8_t smem[];
+#endif
   uint32_t lane_id = get_lane_id();
   const uint32_t warp_id = get_warp_id();
   const uint32_t batch_id = blockIdx.z;
@@ -814,9 +825,13 @@ void MPA_ATTENTION_LAUNCH_ENTRY(
                    HeadDim
              : 0;
   constexpr uint32_t high_smem_bytes =
+#if defined(MPA_SM90_LAYOUT)
+      HasFp16 ? mpa::attention::sm90::Fp16Layout<HeadDim, mpa::attention::kCtaQ, MPA_SM90_SEPARATE_V>::bytes : 0;
+#else
       HasFp16 ? (mpa::attention::kCtaQ + mpa::attention::kCtaK) *
                     HeadDim * sizeof(half)
               : 0;
+#endif
   constexpr uint32_t output_smem_bytes =
       mpa::attention::kCtaQ * HeadDim * sizeof(half);
   constexpr uint32_t smem_bytes =

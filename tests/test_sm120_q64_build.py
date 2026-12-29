@@ -304,8 +304,11 @@ class SM120Q64BuildTests(unittest.TestCase):
         }
         attention = "anemoi.layers.attention.mpa._cuda_attention"
         sm120_q64 = "anemoi.layers.attention.mpa._cuda_sm120_q64"
+        sm90_fp16 = "anemoi.layers.attention.mpa._cuda_sm90_fp16"
         cases = (
             ("sm89", {}, [attention], "8.9"),
+            ("sm90_fp16", {}, [sm90_fp16], "9.0"),
+            ("sm90", {}, [attention, sm90_fp16], "9.0"),
             ("sm120_q64", {}, [sm120_q64], "12.0a"),
             ("sm120", {}, [attention, sm120_q64], "12.0a"),
             ("sm89,sm120_q64", {}, [attention, sm120_q64], "12.0a"),

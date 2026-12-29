@@ -40,6 +40,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--prefix-sdpa", choices=("default", "flash", "cudnn"), default="default")
+    parser.add_argument("--sm90-port", action="store_true")
     args = parser.parse_args()
     os.environ["ANEMOI_PREFIX_SDPA_BACKEND"] = args.prefix_sdpa
     from anemoi.layers.attention.mpa import executor
@@ -53,6 +54,8 @@ def main():
     groups = {"E0c": ("legacy", "legacy"), "E2": ("cudnn", "legacy")}
     if capability == (9, 0):
         groups.update({"E1": ("legacy", "native"), "E3": ("cudnn", "native")})
+        if args.sm90_port:
+            groups.update({"SM90_alias": ("sm90", "native"), "SM90_split_kv": ("sm90", "native")})
     elif capability == (12, 0):
         groups["E4_prep"] = ("legacy", "legacy")
     cases = []
@@ -73,6 +76,7 @@ def main():
         for group, (backend, preparation) in groups.items():
             with patch.dict(os.environ, {
                 "ANEMOI_SPARSE_BACKEND": backend, "ANEMOI_FP16_PREPARATION": preparation,
+                "ANEMOI_SM90_LAYOUT": "split_kv" if group == "SM90_split_kv" else "alias",
                 "ANEMOI_SM120_FP16_PREPARATION": "fused_max" if group == "E4_prep" else "legacy",
             }), \
                  patch.object(executor, router_name, side_effect=capture_route):
