@@ -315,8 +315,14 @@ all20 five-layer verifier records passed branch isolation/RNG/next-input checks,
 with8 accepts and12 full-block Dense replays. Peak allocated memory was
 82.0287GiB. This uses the canonical **Relay** prompt, not Catch or Dynamic
 Attribute5. Its shared-load632.675-second denoise prefix is not a formal
-generation speedup or a completed49-update/fixed-tail result. E0c matching
-admission and full generation/quality comparisons remain separate gates.
+generation speedup or a completed49-update/fixed-tail result. The matched E0c
+pilot has now also passed all10 updates and20 verifications, with the same
+8 accepts/12 rejects. Its denoise prefix took607.114 seconds versus632.675 for
+E3 (E3 was4.21% slower in these shared-load observations). Real-H3 sparse-core
+event totals were12.505 seconds for E0c versus33.494 for E3. The synthetic
+attention gain therefore does **not** establish a real-H3 speedup. Next isolate
+both executors on identical captured real-model operands and routing before
+promoting the new backend. Full49-update generation/quality remains pending.
 
 `--profile-native-call 2` records the warmed second actual cuDNN video-backend
 call through CUDA profiler start/stop. Launch with `launch_prepared_h3.py
