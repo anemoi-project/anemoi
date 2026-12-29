@@ -2,6 +2,7 @@
 from contextvars import ContextVar
 from functools import lru_cache, wraps
 import hashlib
+import importlib.metadata
 import json
 import logging
 import os
@@ -37,6 +38,14 @@ def load_runtime_config(path):
     for key in ("peripheral_manifest", "router_manifest", "fa4_root"):
         value = Path(record[key]).expanduser()
         record[key] = str((source.parent / value).resolve(strict=True) if not value.is_absolute() else value.resolve(strict=True))
+    for kind in ("peripheral","router"):
+        manifest=Path(record[kind+"_manifest"])
+        expected=record["artifacts"][kind]["manifest_sha256"]
+        if hashlib.sha256(manifest.read_bytes()).hexdigest()!=expected:
+            raise RuntimeError(f"configured Hopper {kind} manifest changed")
+    for name,expected in record["versions"].items():
+        if importlib.metadata.version(name)!=expected:
+            raise RuntimeError(f"Hopper dependency changed after configuration: {name}")
     return record
 
 
@@ -91,7 +100,9 @@ def hopper_defaults(function):
             return function(query, key, value, **kwargs)
         capability = torch.cuda.get_device_capability(query.device)
         prefix = kwargs.get("prefix_tokens", 0)
-        admitted = (capability == (9, 0) and query.dtype == key.dtype == value.dtype == torch.bfloat16
+        admitted = (capability == (9, 0) and query.ndim == key.ndim == value.ndim == 4
+                    and query.size(0)==1 and query.shape==key.shape==value.shape
+                    and query.dtype == key.dtype == value.dtype == torch.bfloat16
                     and query.size(-1) in (64,128) and kwargs.get("query_block_size",64) == 64
                     and kwargs.get("retained_int8_ratio") == 0.0
                     and kwargs.get("retained_fp16_ratio") == 1.0
