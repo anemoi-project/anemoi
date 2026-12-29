@@ -31,8 +31,16 @@ template<int D> struct Globals {
   int64_t* cta_timing;
 };
 
-template<int D>
+template<int D,int Traversal=0>
 __device__ int block_id(const Globals<D>& g, int row, int iteration) {
+  // Change only the execution permutation, never the Router LUT/Counts.
+  // 1: reverse the selected list (as in the audited cuDNN sparse iterator).
+  // 2: visit selected video first, then Prefix; keep order within both regions.
+  if constexpr(Traversal==1) iteration=g.counts[row]-1-iteration;
+  if constexpr(Traversal==2) {
+    const int video=max(g.counts[row]-g.prefix,0);
+    iteration=iteration<video ? iteration+g.prefix : iteration-video;
+  }
   return iteration < g.prefix ? iteration : g.ids[row * g.capacity + iteration - g.prefix];
 }
 
@@ -43,12 +51,12 @@ __device__ void empty_output(const Globals<D>& g, int b, int h, int qrow, int la
   for (int i=lane; i<64; i+=threads) g.lse[base + i] = -CUDART_INF_F;
 }
 
-template<int D>
+template<int D,int Traversal=0>
 __device__ void sparse_window_entry(const Globals<D>& g, int row, int b, int iteration,
                                    int count, int& id, int& valid) {
   id=0; valid=0;
   if (iteration<count) {
-    id=block_id(g,row,iteration);
+    id=block_id<D,Traversal>(g,row,iteration);
     valid=g.valid[b*g.kvblocks+id];
   }
 }
@@ -554,7 +562,7 @@ template<bool Enabled> struct CtaInterval {
   }
 };
 
-template<int D,bool IndexPrefetch=false,bool ElideCompletedMmaSync=false,bool SkipUnitRescale=false,bool DedicatedProducer=false,bool TraceCtas=false>
+template<int D,bool IndexPrefetch=false,bool ElideCompletedMmaSync=false,bool SkipUnitRescale=false,bool DedicatedProducer=false,bool TraceCtas=false,int Traversal=0>
 __global__ __launch_bounds__(DedicatedProducer ? 160 : 128,DedicatedProducer ? 2 : 3)
 void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g) {
 #if defined(__CUDA_ARCH_FEAT_SM90_ALL)
@@ -590,8 +598,8 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
       // completion independently releases the corresponding V ring slot.
       int current=0,following=0,unused=0;
       if constexpr(IndexPrefetch) {
-        sparse_window_entry(g,row,b,threadIdx.x&31,count,current,unused);
-        sparse_window_entry(g,row,b,32+(threadIdx.x&31),count,following,unused);
+        sparse_window_entry<D,Traversal>(g,row,b,threadIdx.x&31,count,current,unused);
+        sparse_window_entry<D,Traversal>(g,row,b,32+(threadIdx.x&31),count,following,unused);
       }
       if(threadIdx.x==128) {
         tma::expect_bytes(q_ready,sizeof(Tile));
@@ -601,10 +609,10 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
         if constexpr(IndexPrefetch) {
           if(i && (i&31)==0) {
             current=following;
-            sparse_window_entry(g,row,b,i+32+(threadIdx.x&31),count,following,unused);
+            sparse_window_entry<D,Traversal>(g,row,b,i+32+(threadIdx.x&31),count,following,unused);
           }
         }
-        const int id=IndexPrefetch ? __shfl_sync(0xffffffff,current,i&31) : block_id(g,row,i);
+        const int id=IndexPrefetch ? __shfl_sync(0xffffffff,current,i&31) : block_id<D,Traversal>(g,row,i);
         if(threadIdx.x==128) {
           if(i) wait(k_free,(i-1)&1);
           tma::expect_bytes(k_ready,sizeof(Tile));
@@ -619,10 +627,10 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
   }
   int window_id=0,following_id=0,window_valid=0,following_valid=0;
   if constexpr(IndexPrefetch) {
-    sparse_window_entry(g,row,b,threadIdx.x&31,count,window_id,window_valid);
-    sparse_window_entry(g,row,b,32+(threadIdx.x&31),count,following_id,following_valid);
+    sparse_window_entry<D,Traversal>(g,row,b,threadIdx.x&31,count,window_id,window_valid);
+    sparse_window_entry<D,Traversal>(g,row,b,32+(threadIdx.x&31),count,following_id,following_valid);
   }
-  const int id0=IndexPrefetch ? __shfl_sync(0xffffffff,window_id,0) : block_id(g,row,0);
+  const int id0=IndexPrefetch ? __shfl_sync(0xffffffff,window_id,0) : block_id<D,Traversal>(g,row,0);
   const int id1_prefetched=IndexPrefetch ? __shfl_sync(0xffffffff,window_id,1) : 0;
   const int first_valid=IndexPrefetch ? __shfl_sync(0xffffffff,window_valid,0) : g.valid[b*g.kvblocks+id0];
   if(!DedicatedProducer && threadIdx.x==0) {
@@ -646,7 +654,7 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
   if constexpr(!ElideCompletedMmaSync) warpgroup::sync(1);
   if(DedicatedProducer && threadIdx.x==0) arrive(k_free);
   if(!DedicatedProducer && threadIdx.x==0 && count>1) {
-    const int id1=IndexPrefetch ? id1_prefetched : block_id(g,row,1);
+    const int id1=IndexPrefetch ? id1_prefetched : block_id<D,Traversal>(g,row,1);
     tma::expect_bytes(k_ready,sizeof(Tile));
     tma::load_async(k[0],g.k,coord<Tile>{b,kh,id1,0},k_ready);
     tma::expect_bytes(v_ready[1],sizeof(Tile));
@@ -659,11 +667,11 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
     if constexpr(IndexPrefetch) {
       if((i&31)==0) {
         window_id=following_id;window_valid=following_valid;
-        sparse_window_entry(g,row,b,i+32+(threadIdx.x&31),count,following_id,following_valid);
+        sparse_window_entry<D,Traversal>(g,row,b,i+32+(threadIdx.x&31),count,following_id,following_valid);
       }
       valid=__shfl_sync(0xffffffff,window_valid,i&31);
       lookahead_id=__shfl_sync(0xffffffff,(i+1)/32>i/32 ? following_id : window_id,(i+1)&31);
-    } else valid=g.valid[b*g.kvblocks+block_id(g,row,i)];
+    } else valid=g.valid[b*g.kvblocks+block_id<D,Traversal>(g,row,i)];
     // The optional branch must finish before issuing QK: branching over an
     // accumulator operation while another MMA is in flight previously caused
     // PTXAS C7518 serialization. Preserve the uniform MMA issue path below.
@@ -677,7 +685,7 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
     if constexpr(!ElideCompletedMmaSync) warpgroup::sync(1);
     if(DedicatedProducer && threadIdx.x==0) arrive(k_free);
     if(!DedicatedProducer && threadIdx.x==0 && i+1<count) {
-      const int next=IndexPrefetch ? lookahead_id : block_id(g,row,i+1);
+      const int next=IndexPrefetch ? lookahead_id : block_id<D,Traversal>(g,row,i+1);
       tma::expect_bytes(k_ready,sizeof(Tile));
       tma::load_async(k[0],g.k,coord<Tile>{b,kh,next,0},k_ready);
     }
@@ -687,7 +695,7 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
     if constexpr(!ElideCompletedMmaSync) warpgroup::sync(1);
     if(DedicatedProducer && threadIdx.x==0) arrive(v_free[(i-1)&1]);
     if(!DedicatedProducer && threadIdx.x==0 && i+1<count) {
-      const int next=IndexPrefetch ? lookahead_id : block_id(g,row,i+1),slot=(i+1)&1;
+      const int next=IndexPrefetch ? lookahead_id : block_id<D,Traversal>(g,row,i+1),slot=(i+1)&1;
       tma::expect_bytes(v_ready[slot],sizeof(Tile));
       tma::load_async(v[slot],g.v,coord<Tile>{b,kh,next,0},v_ready[slot]);
     }
@@ -715,6 +723,8 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
 template<int D,bool IndexPrefetch>
 auto select_uniform_overlap(int variant,bool trace_ctas=false) {
   if(trace_ctas) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,true>;
+  if(variant==9) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,false,2>;
+  if(variant==8) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,false,false,1>;
   if(variant==7) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,false,true>;
   if(variant==6) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,true>;
   if(variant==5) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,true>;
@@ -776,7 +786,7 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   TORCH_CHECK(prefix>=0 && prefix<=k.size(2)/64 && std::isfinite(scale) && scale>0,"invalid Prefix/scale");
   TORCH_CHECK(stages>=1 && stages<=3 && (order==0 || order==1),"uncompiled pipeline/order requested");
   TORCH_CHECK(producer_warps==0 || producer_warps==1 || producer_warps==4,"producer_warps must be 0, 1 or 4");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=7 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=9 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==(overlap_variant==7 ? 1 : 0) && stages==2 : producer_warps==1 && stages>=2),"overlap variant requires its compiled producer/buffer configuration");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"CTA target4 requires inline producer0 without overlap");
   TORCH_CHECK(!index_prefetch || ((producer_warps==0 || (overlap && overlap_variant==7 && producer_warps==1)) && (!overlap || overlap_variant>=4) && inline_cta_target==3),"index prefetch requires inline target3 or uniform overlap");
@@ -828,7 +838,7 @@ std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_w
   TORCH_CHECK(props->major==9 && props->minor==0,"SM90 only");
   TORCH_CHECK(q.dim()==4 && (q.size(3)==64 || q.size(3)==128),"D64/D128 required");
   TORCH_CHECK(stages>=1 && stages<=3 && (producer_warps==0 || producer_warps==1 || producer_warps==4),"uncompiled resources requested");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=7 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=9 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==(overlap_variant==7 ? 1 : 0) && stages==2 : producer_warps==1 && stages>=2),"invalid overlap producer/stages");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"invalid CTA target");
   TORCH_CHECK(!index_prefetch || ((producer_warps==0 || (overlap && overlap_variant==7 && producer_warps==1)) && (!overlap || overlap_variant>=4) && inline_cta_target==3),"index prefetch requires inline target3 or uniform overlap");
