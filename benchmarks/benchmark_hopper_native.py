@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--legacy-binary",type=Path)
     parser.add_argument("--port-binary",type=Path)
     parser.add_argument("--nsys",action="store_true")
+    parser.add_argument("--candidates",nargs="+",help="explicit subset of verified candidate names")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa.backends.hopper_native import load_hopper_native
@@ -105,6 +106,11 @@ def main():
     if args.fa4_root:
         try:calls.update(fa4_calls(args.fa4_root,q,k,v,ids,counts,valid,scale,prefix))
         except Exception as e:record["candidate_rejections"]["C2_FA4_import"]={"error":str(e),"traceback":traceback.format_exc(limit=5)}
+    if args.candidates:
+        unknown=set(args.candidates)-calls.keys()
+        if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
+        calls={name:calls[name] for name in args.candidates}
+    record["requested_candidates"]=list(calls)
     for name,call in list(calls.items()):
         try:
             (out,lse),timing=one_call(call)

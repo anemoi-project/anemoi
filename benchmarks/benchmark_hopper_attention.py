@@ -74,14 +74,16 @@ def main():
     options=dict(prefix_tokens=prefix,video_shape=tuple(payload["video_shape"]),layer=0,query_block_size=64,
                  sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,prefix_kv_precision="fp16",
                  prefix_query_precision="fp16",maxpool_weight=.2)
-    groups={"B0_bf16_input_fp16_inner":("legacy","owned",0,1),
-            "C1_bf16_inline_stage1":("hopper_native","owned",0,1),
-            "C1_bf16_producer1_stage2":("hopper_native","owned",1,2),
-            "cuDNN_bf16_same_peripherals":("hopper_native","cudnn",0,1)}
+    groups={"B0_bf16_input_fp16_inner":("legacy","owned",0,1,False),
+            "C1_bf16_inline_stage1":("hopper_native","owned",0,1,False),
+            "C1_bf16_producer1_stage2":("hopper_native","owned",1,2,False),
+            "C1_bf16_overlap_stage2":("hopper_native","owned",1,2,True),
+            "cuDNN_bf16_same_peripherals":("hopper_native","cudnn",0,1,False)}
     def run(group):
-        backend,mainloop,pw,stage=groups[group]
+        backend,mainloop,pw,stage,overlap=groups[group]
         os.environ.update(ANEMOI_SPARSE_BACKEND=backend,ANEMOI_FP16_PREPARATION="native",
-                          ANEMOI_HOPPER_MAINLOOP=mainloop,ANEMOI_HOPPER_PRODUCER_WARPS=str(pw),ANEMOI_HOPPER_STAGES=str(stage),ANEMOI_HOPPER_ORDER="0")
+                          ANEMOI_HOPPER_MAINLOOP=mainloop,ANEMOI_HOPPER_PRODUCER_WARPS=str(pw),ANEMOI_HOPPER_STAGES=str(stage),
+                          ANEMOI_HOPPER_ORDER="0",ANEMOI_HOPPER_OVERLAP="1" if overlap else "0")
         return executor.execute_ragged_attention(*inputs,**options)
     calls={name:(lambda name=name:run(name)) for name in groups}
     record={"scope":"complete Attention from actual raw H3 BF16 inputs to BSHD output; not generation",
