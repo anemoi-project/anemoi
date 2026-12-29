@@ -71,10 +71,13 @@ def main():
             "candidate_rejections":{},"first_call":{},"sampled_fp32_reference":{}}
     calls={f"C1_stages{s}_order{o}_producer{pw}":(lambda s=s,o=o,pw=pw:native(q,k,v,ids,counts,valid,scale,prefix,s,o,pw))
            for s in (1,2,3) for o in (0,1) for pw in (0,1,4)}
+    calls.update({f"C1_overlap_stages{s}_order{o}":(lambda s=s,o=o:native(q,k,v,ids,counts,valid,scale,prefix,s,o,1,True))
+                  for s in (2,3) for o in (0,1)})
     record["compiled_resources"]={f"stages{s}_producer{pw}":torch.ops.draftattn_hopper_native.resources(q,s,pw)
                                   for s in (1,2,3) for pw in (0,1,4)}
     record["resource_fields"]=["registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
                                "local_bytes_per_thread","threads_per_cta","estimated_resident_ctas"]
+    record["compiled_resources"].update({f"overlap_stages{s}":torch.ops.draftattn_hopper_native.resources(q,s,1,True) for s in (2,3)})
     if args.legacy_binary:
         torch.ops.load_library(str(args.legacy_binary.resolve()))
         record["legacy_binary"]={"path":str(args.legacy_binary),"sha256":file_hash(args.legacy_binary)}

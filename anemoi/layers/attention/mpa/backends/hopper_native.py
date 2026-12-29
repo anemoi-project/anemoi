@@ -22,7 +22,7 @@ def load_hopper_native(manifest_path):
     return torch.ops.draftattn_hopper_native.forward
 
 
-def hopper_native_attention(query, key, value, ids, counts, valid, *, scale, prefix_blocks, stages=2, order=0, producer_warps=4):
+def hopper_native_attention(query, key, value, ids, counts, valid, *, scale, prefix_blocks, stages=2, order=0, producer_warps=4, overlap=False):
     if torch.cuda.get_device_capability(query.device) != (9, 0):
         raise RuntimeError("Hopper WGMMA/TMA requires SM90; no fallback")
     if any(t.dtype != torch.bfloat16 for t in (query, key, value)):
@@ -31,4 +31,4 @@ def hopper_native_attention(query, key, value, ids, counts, valid, *, scale, pre
     if not manifest:
         raise RuntimeError("ANEMOI_HOPPER_NATIVE_MANIFEST must identify the isolated native build")
     operation = load_hopper_native(manifest)
-    return operation(query, key, value, ids, counts, valid, scale, prefix_blocks, stages, order, producer_warps)
+    return operation(query, key, value, ids, counts, valid, scale, prefix_blocks, stages, order, producer_warps, overlap)

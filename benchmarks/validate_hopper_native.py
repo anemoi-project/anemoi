@@ -89,6 +89,7 @@ def main():
     parser.add_argument("--manifest",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--smoke",action="store_true")
+    parser.add_argument("--overlap-only",action="store_true")
     args = parser.parse_args()
     if args.output.exists(): raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa.backends.hopper_native import load_hopper_native
@@ -96,7 +97,10 @@ def main():
     assert torch.cuda.get_device_capability() == (9,0)
     torch.manual_seed(43)
     torch.backends.cuda.matmul.allow_tf32 = False
-    operation = load_hopper_native(str(args.manifest.resolve()))
+    native = load_hopper_native(str(args.manifest.resolve()))
+    operation = (lambda *a:native(*a,True)) if args.overlap_only else native
+    stage_choices=(2,3) if args.overlap_only else (1,2,3)
+    producer_choices=(1,) if args.overlap_only else (0,1,4)
     cases, resources = [], {}
     prefixes = (0,) if args.smoke else (0,1,64,65,129,1415)
     for d in ((128,) if args.smoke else (64,128)):
@@ -104,9 +108,9 @@ def main():
             for vb in ((3,) if args.smoke else (3,4)):
                 values = bf16_fixture(prefix,d,.071,batch=1 if args.smoke else 2,video_blocks=vb)
                 expected,expected_lse = oracle(values)
-                for stages in (1,2,3):
+                for stages in stage_choices:
                     for order in (0,1):
-                        for pw in (0,1,4):
+                        for pw in producer_choices:
                             output,lse = operation(*values,stages,order,pw)
                             result = {"dimension":d,"prefix":prefix,"video_blocks":vb,"stages":stages,"order":order,"producer_warps":pw,
                                       **errors(output,lse,expected,expected_lse)}
@@ -116,7 +120,7 @@ def main():
                                 raise AssertionError(result)
                             key=f"D{d}_stages{stages}_producer{pw}"
                             if key not in resources:
-                                info=torch.ops.draftattn_hopper_native.resources(values[0],stages,pw)
+                                info=torch.ops.draftattn_hopper_native.resources(values[0],stages,pw,args.overlap_only)
                                 resources[key]=dict(zip(("registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
                                                        "local_bytes_per_thread","threads_per_cta","estimated_resident_ctas"),info))
     edges=[]
@@ -131,19 +135,19 @@ def main():
                 values[5][1,::2]=1
                 values[5][1,1::2]=0
                 expected,expected_lse=oracle(values)
-                for s in (1,2,3):
-                    for pw in (0,1,4):
+                for s in stage_choices:
+                    for pw in producer_choices:
                         result={"dimension":d,"scale":scale,"stages":s,"producer_warps":pw,
                                 **errors(*operation(*values,s,0,pw),expected,expected_lse)}
                         edges.append(result)
                         if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
     graphs = {} if args.smoke else {f"stages{s}_order{o}_producer{pw}":graph_and_streams(
                                   lambda *a,pw=pw:operation(*a,pw),s,o)
-                                  for s in (1,2,3) for o in (0,1) for pw in (0,1,4)}
+                                  for s in stage_choices for o in (0,1) for pw in producer_choices}
     record = {"scope":"native BF16 WGMMA/TMA mathematical and lifetime gate, not performance",
               "build":json.loads(args.manifest.read_text()),"script_sha256":file_hash(__file__),
               "gpu":torch.cuda.get_device_name(),"cases":cases,"edge_cases":edges,"graph_and_streams":graphs,
-              "compiled_resources":resources,"resource_note":"CUDA function attributes and occupancy model; not measured hardware counters",
+              "overlap":args.overlap_only,"compiled_resources":resources,"resource_note":"CUDA function attributes and occupancy model; not measured hardware counters",
               "reference":"FP32 QK, exact implicit-Prefix selection, valid-length masked softmax, FP32 PV and natural LSE",
               "occupancy_before":before,"occupancy_after":inventory()}
     args.output.parent.mkdir(parents=True,exist_ok=True)

@@ -936,7 +936,8 @@ def sm89_ragged_h3_attention(
                 scale=q_packed.size(-1) ** -0.5,prefix_blocks=prefix_blocks,
                 stages=int(os.environ.get("ANEMOI_HOPPER_STAGES","1")),
                 order=int(os.environ.get("ANEMOI_HOPPER_ORDER","0")),
-                producer_warps=int(os.environ.get("ANEMOI_HOPPER_PRODUCER_WARPS","0")))
+                producer_warps=int(os.environ.get("ANEMOI_HOPPER_PRODUCER_WARPS","0")),
+                overlap=os.environ.get("ANEMOI_HOPPER_OVERLAP","0")=="1")
     else:
         video_output, _ = native_k64_mixed_attention(
             q_packed,
