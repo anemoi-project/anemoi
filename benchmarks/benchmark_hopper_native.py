@@ -74,6 +74,8 @@ def main():
            for s in (1,2,3) for o in (0,1) for pw in (0,1,4)}
     calls.update({f"C1_overlap_stages{s}_order{o}":(lambda s=s,o=o:native(q,k,v,ids,counts,valid,scale,prefix,s,o,1,True))
                   for s in (2,3) for o in (0,1)})
+    calls.update({f"C1_inline_cta4_stages{s}_order{o}":(lambda s=s,o=o:native(q,k,v,ids,counts,valid,scale,prefix,s,o,0,False,4))
+                  for s in (1,2,3) for o in (0,1)})
     record["compiled_resources"]={f"stages{s}_producer{pw}":torch.ops.draftattn_hopper_native.resources(q,s,pw)
                                   for s in (1,2,3) for pw in (0,1,4)}
     record["resource_fields"]=["registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
