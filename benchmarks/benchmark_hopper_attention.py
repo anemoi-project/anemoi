@@ -226,6 +226,12 @@ def main():
     record["bf16_same_card_attention_speedups"]={k:dense_times[best_dense]/v["median_event_span_ms"]
         for k,v in record["timings"].items() if k in groups and groups[k]["backend"] in ("hopper_native","hopper_cudnn")}
     record["dtype_note"]="B0 consumes BF16 model inputs but packs/executes FP16 internally. C1/cuDNN BF16 groups keep BF16 operands. Do not call their ratio pure same-arithmetic kernel optimization."
+    # Keep completed normal measurements even if an optional profiling pass
+    # fails. A partial record is explicitly distinguished from final success.
+    if args.phase_repeats:
+        with args.output.with_suffix(".timings.json").open("x") as saved:
+            json.dump({**record,"status":"TIMINGS_COMPLETE_COMPONENT_PROFILE_PENDING"},saved,indent=2)
+            saved.write("\n")
     if args.phase_repeats:
         from attention_phase_profile import profile_attention_components
         if args.nsys:
