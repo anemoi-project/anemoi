@@ -109,6 +109,7 @@ def main():
     parser.add_argument("--overlap-only",action="store_true")
     parser.add_argument("--inline-cta-target",type=int,choices=(3,4),default=3)
     parser.add_argument("--index-prefetch",action="store_true")
+    parser.add_argument("--overlap-variant",type=int,choices=(0,1,2),default=0)
     args = parser.parse_args()
     if args.output.exists(): raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa.backends.hopper_native import load_hopper_native
@@ -119,10 +120,11 @@ def main():
     native = load_hopper_native(str(args.manifest.resolve()))
     if args.overlap_only and args.inline_cta_target!=3:parser.error("overlap uses a separate producer")
     if args.index_prefetch and (args.overlap_only or args.inline_cta_target!=3):parser.error("index prefetch requires inline target3")
-    operation = (lambda *a:native(*a,False,3,True)) if args.index_prefetch else (lambda *a:native(*a,True)) if args.overlap_only else (
+    if args.overlap_variant and not args.overlap_only:parser.error("overlap variant needs --overlap-only")
+    operation = (lambda *a:native(*a,False,3,True)) if args.index_prefetch else (lambda *a:native(*a,True,3,False,args.overlap_variant)) if args.overlap_only else (
         (lambda *a:native(*a,False,4)) if args.inline_cta_target==4 else native)
-    stage_choices=(2,3) if args.overlap_only else (1,2,3)
-    producer_choices=(1,) if args.overlap_only else ((0,) if args.inline_cta_target==4 or args.index_prefetch else (0,1,4))
+    stage_choices=((2,) if args.overlap_variant==2 else (2,3)) if args.overlap_only else (1,2,3)
+    producer_choices=((0,) if args.overlap_variant==2 else (1,)) if args.overlap_only else ((0,) if args.inline_cta_target==4 or args.index_prefetch else (0,1,4))
     cases, resources = [], {}
     prefixes = (0,) if args.smoke else (0,1,64,65,129,1415)
     for d in ((128,) if args.smoke else (64,128)):
@@ -142,7 +144,7 @@ def main():
                                 raise AssertionError(result)
                             key=f"D{d}_stages{stages}_producer{pw}"
                             if key not in resources:
-                                info=torch.ops.draftattn_hopper_native.resources(values[0],stages,pw,args.overlap_only,args.inline_cta_target,args.index_prefetch)
+                                info=torch.ops.draftattn_hopper_native.resources(values[0],stages,pw,args.overlap_only,args.inline_cta_target,args.index_prefetch,args.overlap_variant)
                                 resources[key]=dict(zip(("registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
                                                        "local_bytes_per_thread","threads_per_cta","estimated_resident_ctas"),info))
     edges=[]
@@ -164,22 +166,22 @@ def main():
                         edges.append(result)
                         if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
     window_cases=[]
-    if args.index_prefetch and not args.smoke:
+    if (args.index_prefetch or args.overlap_only) and not args.smoke:
         for d in (64,128):
             for count in (31,32,33,63,64,65,95,96,97):
                 values=long_window_fixture(d,count)
                 expected=oracle(values)
                 for s in stage_choices:
-                    result={"dimension":d,"count":count,"stages":s,**errors(*operation(*values,s,0,0),*expected)}
+                    result={"dimension":d,"count":count,"stages":s,**errors(*operation(*values,s,0,producer_choices[0]),*expected)}
                     window_cases.append(result)
                     if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
     graphs = {} if args.smoke else {f"stages{s}_order{o}_producer{pw}":graph_and_streams(
-                                  lambda *a,pw=pw:operation(*a,pw),s,o,args.index_prefetch)
+                                  lambda *a,pw=pw:operation(*a,pw),s,o,args.index_prefetch or args.overlap_only)
                                   for s in stage_choices for o in (0,1) for pw in producer_choices}
     record = {"scope":"native BF16 WGMMA/TMA mathematical and lifetime gate, not performance",
               "build":json.loads(args.manifest.read_text()),"script_sha256":file_hash(__file__),
               "gpu":torch.cuda.get_device_name(),"cases":cases,"edge_cases":edges,"graph_and_streams":graphs,
-              "overlap":args.overlap_only,"index_prefetch":args.index_prefetch,"window_boundary_cases":window_cases,
+              "overlap":args.overlap_only,"overlap_variant":args.overlap_variant,"index_prefetch":args.index_prefetch,"window_boundary_cases":window_cases,
               "inline_cta_target":args.inline_cta_target,"compiled_resources":resources,"resource_note":"CUDA function attributes and occupancy model; not measured hardware counters",
               "reference":"FP32 QK, exact implicit-Prefix selection, valid-length masked softmax, FP32 PV and natural LSE",
               "occupancy_before":before,"occupancy_after":inventory()}

@@ -939,7 +939,8 @@ def sm89_ragged_h3_attention(
                 producer_warps=int(os.environ.get("ANEMOI_HOPPER_PRODUCER_WARPS","0")),
                 overlap=os.environ.get("ANEMOI_HOPPER_OVERLAP","0")=="1",
                 inline_cta_target=int(os.environ.get("ANEMOI_HOPPER_INLINE_CTA_TARGET","3")),
-                index_prefetch=os.environ.get("ANEMOI_HOPPER_INDEX_PREFETCH","0")=="1")
+                index_prefetch=os.environ.get("ANEMOI_HOPPER_INDEX_PREFETCH","0")=="1",
+                overlap_variant=int(os.environ.get("ANEMOI_HOPPER_OVERLAP_VARIANT","0")))
     else:
         video_output, _ = native_k64_mixed_attention(
             q_packed,

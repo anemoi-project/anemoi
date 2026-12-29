@@ -78,6 +78,10 @@ def main():
                   for s in (1,2,3) for o in (0,1)})
     calls.update({f"C1_index_prefetch_stages{s}_order{o}":(lambda s=s,o=o:native(q,k,v,ids,counts,valid,scale,prefix,s,o,0,False,3,True))
                   for s in (1,2,3) for o in (0,1)})
+    calls.update({f"C1_early_rescale_stages{s}_order{o}":(lambda s=s,o=o:native(q,k,v,ids,counts,valid,scale,prefix,s,o,1,True,3,False,1))
+                  for s in (2,3) for o in (0,1)})
+    calls.update({f"C1_inline_overlap_k1v2_order{o}":(lambda o=o:native(q,k,v,ids,counts,valid,scale,prefix,2,o,0,True,3,False,2))
+                  for o in (0,1)})
     record["compiled_resources"]={f"stages{s}_producer{pw}":torch.ops.draftattn_hopper_native.resources(q,s,pw)
                                   for s in (1,2,3) for pw in (0,1,4)}
     record["resource_fields"]=["registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
@@ -85,6 +89,8 @@ def main():
     record["compiled_resources"].update({f"overlap_stages{s}":torch.ops.draftattn_hopper_native.resources(q,s,1,True) for s in (2,3)})
     record["compiled_resources"].update({f"inline_cta4_stages{s}":torch.ops.draftattn_hopper_native.resources(q,s,0,False,4) for s in (1,2,3)})
     record["compiled_resources"].update({f"index_prefetch_stages{s}":torch.ops.draftattn_hopper_native.resources(q,s,0,False,3,True) for s in (1,2,3)})
+    record["compiled_resources"].update({f"early_rescale_stages{s}":torch.ops.draftattn_hopper_native.resources(q,s,1,True,3,False,1) for s in (2,3)})
+    record["compiled_resources"]["inline_overlap_k1v2"]=torch.ops.draftattn_hopper_native.resources(q,2,0,True,3,False,2)
     if args.legacy_binary:
         torch.ops.load_library(str(args.legacy_binary.resolve()))
         record["legacy_binary"]={"path":str(args.legacy_binary),"sha256":file_hash(args.legacy_binary)}
