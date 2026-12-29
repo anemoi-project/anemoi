@@ -46,11 +46,12 @@ def deterministic_inputs(shape):
 @contextmanager
 def select(group):
     capability = torch.cuda.get_device_capability()
+    legacy_peripherals = group in ("E0c", "native_legacy_peripherals")
     with patch.dict(os.environ, {
         "ANEMOI_SPARSE_BACKEND": "sm90" if group.startswith("sm90_") else "cudnn" if group.startswith("native") else "legacy",
         "ANEMOI_SM90_LAYOUT": "split_kv" if group == "sm90_split_kv" else "alias",
-        "ANEMOI_FP16_PREPARATION": "legacy" if group == "E0c" else "native",
-        "ANEMOI_SM120_FP16_PREPARATION": "legacy" if group == "E0c" else "fused_max",
+        "ANEMOI_FP16_PREPARATION": "legacy" if legacy_peripherals else "native",
+        "ANEMOI_SM120_FP16_PREPARATION": "legacy" if legacy_peripherals else "fused_max",
         "ANEMOI_PREFIX_SDPA_BACKEND": "cudnn" if group.endswith("prefix_cudnn") else "default",
     }):
         if capability not in ((9, 0), (12, 0)):
@@ -104,6 +105,10 @@ def main():
     parser.add_argument("--profile-attention", action="store_true")
     parser.add_argument("--test-prefix-cudnn", action="store_true")
     parser.add_argument("--sm90-port", action="store_true")
+    parser.add_argument("--snapshot",type=Path,help="hash-verified actual raw H3 snapshot; explicit BF16-to-FP16 audit arm")
+    parser.add_argument("--expected-snapshot-sha256")
+    parser.add_argument("--skip-dense",action="store_true",help="Sparse-vs-Sparse audit only; no Dense speedup is inferred")
+    parser.add_argument("--groups",nargs="+",choices=("E0c","retained","native","native_legacy_peripherals","native_prefix_cudnn","sm90_alias","sm90_split_kv"))
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -118,7 +123,28 @@ def main():
               "input_recipe": "NumPy PCG64 seeds43001/2/3, int16[-128,128)/64, CPU chunks8Mi elements",
               "density": .05, "maxpool_weight": .2, "scale": 128 ** -.5,
               "script_sha256": file_hash(__file__)}
-    inputs, record["input_sha256"] = deterministic_inputs(shape)
+    payload=None
+    if args.snapshot:
+        digest=file_hash(args.snapshot)
+        if not args.expected_snapshot_sha256 or digest!=args.expected_snapshot_sha256:
+            raise ValueError("actual snapshot must match its explicit expected SHA256")
+        payload=torch.load(args.snapshot,map_location="cpu",mmap=True,weights_only=True)
+        if tuple(payload["video_shape"])!=(args.frames,24,42) or payload["prefix_tokens"]!=args.prefix:
+            raise ValueError("snapshot geometry differs from requested experiment")
+        inputs=[];hashes=[]
+        for name in ("raw_query_bshd","raw_key_bshd","raw_value_bshd"):
+            source=payload[name]
+            if not 0<args.heads<=source.size(2):raise ValueError("invalid requested head subset")
+            operand=source[:,:,:args.heads].to(torch.float16).contiguous()
+            hashes.append(hashlib.sha256(memoryview(operand.view(torch.uint8).numpy())).hexdigest())
+            inputs.append(operand.cuda())
+            del operand
+        record.update(scope="actual H3 raw capture, matched FP16 casting and original router; not generation",
+            input_recipe="captured model BF16 -> explicit FP16 audit operands; BF16 arms are separate",
+            source_snapshot=str(args.snapshot),source_snapshot_sha256=digest,input_sha256=hashes,
+            head_subset=list(range(args.heads)))
+    else:
+        inputs, record["input_sha256"] = deterministic_inputs(shape)
     record.update(provenance(ROOT))
     options = dict(prefix_tokens=args.prefix, video_shape=(args.frames, 24, 42), layer=0,
                    query_block_size=64, sparsity_ratio=.95,
@@ -153,6 +179,14 @@ def main():
     record["packed_shapes"] = {"query": list(q.shape), "key": list(k.shape)}
     record["metadata_bytes"] = metadata.indices.nbytes + metadata.counts.nbytes
     record["counts_min_mean_max"] = [metadata.counts.min().item(), metadata.counts.float().mean().item(), metadata.counts.max().item()]
+    if payload is not None:
+        counts=metadata.counts.cpu();ids=metadata.indices.cpu()
+        active=torch.arange(ids.size(-1))[None,None,None,:]<counts[...,None]
+        record["matches_original_captured_route"]=(torch.equal(counts,payload["counts"][:,:args.heads]) and
+            torch.equal(ids[active],payload["indices"][:,:args.heads][active]))
+        if not record["matches_original_captured_route"]:
+            raise AssertionError("FP16 original router differs from captured real H3 route; do not claim matched execution")
+        del counts,ids,active
     record["route_checks"] = {}
 
     def check_route(*a, **kw):
@@ -166,6 +200,7 @@ def main():
         groups.append("native_prefix_cudnn")
     if args.sm90_port:
         groups.extend(("sm90_alias", "sm90_split_kv"))
+    if args.groups:groups=args.groups
     for group in groups:
         with patch.object(executor, router_name, check_route):
             output = execute(group)
@@ -181,6 +216,7 @@ def main():
     full_q, full_k, full_v = [x.transpose(1, 2) for x in inputs]
     video_dense = dense_calls(q, full_k, full_v, scale)
     full_dense = dense_calls(full_q, full_k, full_v, scale)
+    if args.skip_dense:video_dense={};full_dense={}
     dense_failures, dense_validations = {}, {}
     for scope, calls, query in (("video", video_dense, q), ("attention", full_dense, full_q)):
         for name in list(calls):
@@ -192,7 +228,7 @@ def main():
                 dense_failures[f"{scope}/{name}"] = str(error)
                 del calls[name]
                 torch.cuda.empty_cache()
-        if not calls:
+        if not calls and not args.skip_dense:
             raise RuntimeError(f"no validated efficient Dense implementation for {scope}")
     record["dense_rejections"] = dense_failures
     record["dense_sampled_fp32_reference"] = dense_validations
@@ -215,6 +251,17 @@ def main():
     record["backend_event_spans"] = alternating(backend_calls, args.repeats)
     record["attention_e2e"] = alternating(attention_calls, args.repeats)
     record["kernel_only_video_queries"] = kernel_profiles(backend_calls, args.profile_repeats)
+    record["memory_by_scope"]={}
+    for scope,calls in (("backend",raw),("attention",{g:attention_calls[g] for g in groups})):
+        record["memory_by_scope"][scope]={}
+        for name,call in calls.items():
+            torch.cuda.synchronize();torch.cuda.reset_peak_memory_stats()
+            baseline_bytes=torch.cuda.memory_allocated()
+            result=call();torch.cuda.synchronize()
+            record["memory_by_scope"][scope][name]=dict(
+                incremental_peak_allocated_bytes=torch.cuda.max_memory_allocated()-baseline_bytes,
+                live_result_bytes=torch.cuda.memory_allocated()-baseline_bytes)
+            del result
     if args.profile_attention:
         record["attention_kernel_breakdown"] = kernel_profiles({g: attention_calls[g] for g in groups}, 1)
     record["boundaries"] = {
