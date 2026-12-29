@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.metadata
 import json
 from pathlib import Path
+import subprocess
 import sys
 import traceback
 
@@ -134,13 +137,29 @@ def main():
         calls["cuDNN_bf16_with_dynamic_abi"]=lambda:external(cudnn_sparse_attention)
         calls["B4_fastvideo_bf16_with_dynamic_abi"]=lambda:external(fastvideo_hopper_sparse_attention)
     if args.fa4_root:
-        try:calls.update(fa4_calls(args.fa4_root,q,k,v,ids,counts,valid,scale,prefix))
-        except Exception as e:record["candidate_rejections"]["C2_FA4_import"]={"error":str(e),"traceback":traceback.format_exc(limit=5)}
+        try:
+            fa4_root=args.fa4_root.resolve(strict=True)
+            revision=subprocess.check_output(["git","-C",str(fa4_root),"rev-parse","HEAD"],text=True).strip()
+            if revision!="928cdea0aaa96ea99a366109cc64d4207a69b84d":raise RuntimeError("unreviewed FA4 source")
+            diff=subprocess.check_output(["git","-C",str(fa4_root),"diff","HEAD","--"])
+            record["fa4_source"]={"root":str(fa4_root),"commit":revision,"local_diff_sha256":hashlib.sha256(diff).hexdigest(),
+                "python_dependency_paths":[p for p in sys.path if "fa4_deps" in p],
+                "source_sha256":{name:file_hash(fa4_root/"flash_attn/cute"/name) for name in
+                    ("interface.py","flash_fwd_sm90.py","block_sparse_utils.py","block_sparsity.py","mask.py")},
+                "quack_kernels_version":importlib.metadata.version("quack-kernels")}
+            calls.update(fa4_calls(fa4_root,q,k,v,ids,counts,valid,scale,prefix))
+        except Exception as e:
+            rejection={"error":str(e),"traceback":traceback.format_exc(limit=5)}
+            for name in ("C2_fa4_sm90_overlap","C2_fa4_sm90_serial"):
+                record["candidate_rejections"][name]=rejection
+            print(json.dumps({"stage":"FA4_initialization_rejected",**rejection}),flush=True)
     if args.candidates:
-        unknown=set(args.candidates)-calls.keys()
+        unknown=set(args.candidates)-calls.keys()-record["candidate_rejections"].keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
-        calls={name:calls[name] for name in args.candidates}
-    record["requested_candidates"]=list(calls)
+        calls={name:calls[name] for name in args.candidates if name in calls}
+    if not calls:raise RuntimeError(f"no admitted candidates: {record['candidate_rejections']}")
+    record["requested_candidates"]=args.candidates or list(calls)
+    record["admitted_candidates"]=list(calls)
     for name,call in list(calls.items()):
         try:
             (out,lse),timing=one_call(call)
