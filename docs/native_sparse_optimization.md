@@ -256,3 +256,43 @@ unrecorded cast to FP16. No such cast or algorithm/routing fallback is added.
 view aliasing and rejection of other architectures/implicit FP16/automatic splits.
 Mocks bypass CUDA validation only in the mapping test; these tests do not prove
 native numerical correctness, performance, memory admission or device support.
+
+## H3 native-backend admission harness
+
+`benchmarks/prepare_h3_native_run.py` uses the project's canonical H3 pointer,
+official preparation tool and validators in a fresh output directory. It keeps
+the existing threshold69, coefficient function, conditioning/seed, scheduler,
+1344x768/362-internal geometry, verifier107x6x11, and all other method parameters.
+It refuses overwrite, requires a clean frozen Anemoi worktree with prebuilt
+extensions, records its commit and binary hashes, and creates the TP1 `single`
+loader config required by the canonical H200 entry point. The stale source-local
+TP8 loader file is not treated as the effective parallel configuration.
+
+Use a separate frozen Diffusers runtime copy with `--diffusers-runtime`. Both
+original Runtime trees and completed/active sources remain untouched. The
+launcher checks source/extension fingerprints and free memory before any model
+loading. Its weights-plus28-GiB headroom check is a preliminary safety gate,
+**not** a proof of full production-shape admission or absence of later OOM.
+
+The inherited optional external FA2 extension fails its Torch ABI import on this
+host. This is recorded, not ignored or counted as Sparse execution. The new
+common harness explicitly selects Diffusers `_native_flash` and Torch's exclusive
+SDPA FLASH_ATTENTION context for the identical Dense components in every arm.
+It does not permit math/efficient SDPA fallback. Sparse E3 still must call the
+strict cuDNN adapter. This Dense choice must also be retained in new E0c and
+matched Dense-reference runs; historical timings with unknown dispatch are not
+interchangeable references.
+
+`--pilot` uses the existing entry point's first10 updates of the unchanged
+49-update schedule, including its initial native/wrapped identity check and
+new-grid verifier exercise. This is an admission prefix, not a shortened formal
+generation or a delivered video. No pilot is labeled a completed fixed-tail
+result. Formal generation keeps all49 effective updates and Dense updates48/49.
+
+`run_prepared_h3.py` is copied and hashed into each run. Launch its generated
+`native_launch.json` argv with the exact recorded environment; it uses isolated
+single-process torchrun, records failures and peak memory, and never changes
+other jobs, GPU clocks, parallelism, model precision or offload settings.
+Completion still requires auditing the original profile, actual loaded extension
+paths, verification records, and matched quality outputs; a process exit0 alone
+is not a generation/quality pass.
