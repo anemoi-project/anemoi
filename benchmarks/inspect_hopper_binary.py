@@ -1,4 +1,4 @@
-"""Record static instruction evidence from the exact immutable SM90a artifact."""
+"""Record static instruction evidence from an exact immutable GPU artifact."""
 from __future__ import annotations
 
 import argparse
@@ -24,12 +24,18 @@ def main():
     parser.add_argument("--sass",type=Path,required=True,help="new raw disassembly file")
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--function-substring",default="draftattn_hopper_",help="select owned forwards or an exported reference cubin")
+    parser.add_argument("--required-instruction",action="append",help="required opcode family; defaults to Hopper MMA/TMA")
     args=parser.parse_args()
     if args.output.exists() or args.sass.exists():raise FileExistsError("refusing to replace instruction evidence")
     manifest=json.loads(args.manifest.read_text())
     library=Path(manifest["library"]).resolve(strict=True)
-    if manifest["architecture"] not in ("sm_90a","sm_90") or digest(library)!=manifest["library_sha256"]:
-        raise RuntimeError("unverified Hopper library")
+    if manifest["architecture"] not in ("sm_90a","sm_90","sm_120a","sm_120") or digest(library)!=manifest["library_sha256"]:
+        raise RuntimeError("unverified GPU library")
+    required=args.required_instruction
+    if not required:
+        if manifest["architecture"].startswith("sm_120"):
+            raise ValueError("SM120 audit must declare its actual expected opcode families")
+        required=["HGMMA","UTMALDG","UTMASTG"]
     with args.sass.open("x") as stream:
         subprocess.run([str(args.cuobjdump),"--dump-sass",str(library)],stdout=stream,check=True)
     functions={};variants={};architectures=set();current=None;current_variants=None
@@ -48,13 +54,14 @@ def main():
     forwards={name:counts for name,counts in functions.items() if args.function_substring in name}
     if architectures!={manifest["architecture"]} or not forwards:raise RuntimeError("unexpected code targets/functions")
     for name,counts in forwards.items():
-        if not all(counts[k] for k in ("HGMMA","UTMALDG","UTMASTG")):
-            raise RuntimeError(f"missing Hopper MMA/TMA instruction family: {name}")
+        if not all(counts[k] for k in required):
+            raise RuntimeError(f"missing declared instruction family: {name}")
     record={"manifest":str(args.manifest.resolve()),"manifest_sha256":digest(args.manifest),
             "library":str(library),"library_sha256":digest(library),"architectures":sorted(architectures),
             "cuobjdump":str(args.cuobjdump.resolve()),"cuobjdump_sha256":digest(args.cuobjdump),
             "raw_sass":str(args.sass.resolve()),"raw_sass_sha256":digest(args.sass),
             "functions":forwards,"script_sha256":digest(__file__),
+            "required_instruction_families":required,
             "opcode_variants":{name:variants[name] for name in forwards},
             "scope":"static instruction counts, not executed instruction counts, utilization, overlap or stall measurements"}
     with args.output.open("x") as stream:json.dump(record,stream,indent=2);stream.write("\n")
