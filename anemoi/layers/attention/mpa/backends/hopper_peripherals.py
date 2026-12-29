@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import torch
+from ..hopper_runtime import artifact_path, runtime_option
 
 
 @lru_cache(maxsize=2)
@@ -19,8 +20,7 @@ def load_hopper_peripherals(manifest_path):
 
 
 def hopper_peripherals():
-    manifest=os.environ.get("ANEMOI_HOPPER_PERIPHERAL_MANIFEST")
-    if not manifest:raise RuntimeError("ANEMOI_HOPPER_PERIPHERAL_MANIFEST required; no fallback")
+    manifest=artifact_path("peripheral")
     if torch.cuda.get_device_capability()!=(9,0):raise RuntimeError("Hopper peripherals require SM90")
     return load_hopper_peripherals(manifest)
 
@@ -31,7 +31,7 @@ def prepare_hopper_bf16_operands(query,key,value,indices,slot_valid,counts,*,
         raise ValueError("native BF16 packing requires Q64 and no low-bit preparation")
     # E1's pure-float traversal already ignores SmoothK (a quantization-only
     # transform). Pooling still uses the original narrowed FP16 values/order.
-    mode=os.environ.get("ANEMOI_HOPPER_PREPARATION","original")
+    mode=runtime_option("ANEMOI_HOPPER_PREPARATION","original")
     if mode not in ("original","vector_fused"):
         raise ValueError(f"unknown Hopper preparation {mode!r}; no fallback")
     operations=hopper_peripherals()

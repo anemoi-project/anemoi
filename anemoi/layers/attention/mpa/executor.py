@@ -49,6 +49,7 @@ from anemoi.layers.attention.mpa.backends.sm120_q128 import (
     sm120_q128_prefix_int8_attention,
 )
 from anemoi.layers.attention.mpa.layout import materialize_ragged_2d_layout
+from anemoi.layers.attention.mpa.hopper_runtime import active_hopper_profile, hopper_defaults, runtime_option
 from anemoi.layers.attention.mpa.routing import (
     RaggedRoutePlan,
     _route_counts,
@@ -61,13 +62,15 @@ _SM120_PHASE_NAMES = ("nvfp4", "int8", "mxfp8", "fp16")
 _SM120_PREFIX_QUERY_PRECISIONS = ("auto", "fp16", "int8", "mxfp8", "nvfp4")
 
 
-def _sparse_execution_backend(query_block_size: int, pure_fp16: bool) -> str:
-    backend = os.environ.get("ANEMOI_SPARSE_BACKEND", "legacy")
-    if backend not in ("legacy", "cudnn", "sm90", "hopper_native"):
-        raise ValueError("ANEMOI_SPARSE_BACKEND must be legacy, cudnn, sm90 or hopper_native")
-    if backend in ("cudnn", "sm90", "hopper_native") and (query_block_size != 64 or not pure_fp16):
+def _sparse_execution_backend(query_block_size: int, pure_fp16: bool, device=None) -> str:
+    backend = os.environ.get("ANEMOI_SPARSE_BACKEND", "auto")
+    if backend == "auto":
+        backend = "hopper_cudnn" if active_hopper_profile() else "legacy"
+    if backend not in ("legacy", "cudnn", "sm90", "hopper_native", "hopper_cudnn"):
+        raise ValueError("ANEMOI_SPARSE_BACKEND must be auto, legacy, cudnn, sm90, hopper_native or hopper_cudnn")
+    if backend in ("cudnn", "sm90", "hopper_native", "hopper_cudnn") and (query_block_size != 64 or not pure_fp16):
         raise ValueError("native backend integration requires the original pure FP16 Q64 route and Prefix")
-    if backend in ("sm90", "hopper_native") and torch.cuda.get_device_capability() != (9, 0):
+    if backend in ("sm90", "hopper_native", "hopper_cudnn") and torch.cuda.get_device_capability(device) != (9, 0):
         raise RuntimeError("SM90 backend cannot run on other architectures")
     return backend
 
@@ -226,7 +229,7 @@ def _route_sm89_probability(
     if anchors is not None and anchor_count > n8:
         raise ValueError("anchor_count exceeds the configured lowest-precision budget")
     route_operation = sm89_h3_route_precision
-    router_mode = os.environ.get("ANEMOI_HOPPER_ROUTER", "original")
+    router_mode = runtime_option("ANEMOI_HOPPER_ROUTER", "original")
     if router_mode in ("retained_scatter", "retained_scatter_warp_pack"):
         from .backends.hopper_router import retained_scatter_route
         route_operation = retained_scatter_route
@@ -628,7 +631,7 @@ def _dense_prefix_sdpa(
     value_bshd: torch.Tensor,
 ) -> torch.Tensor:
     """Match Sol-H3's original-dtype dense prefix-query overwrite."""
-    mode = os.environ.get("ANEMOI_PREFIX_SDPA_BACKEND", "default")
+    mode = runtime_option("ANEMOI_PREFIX_SDPA_BACKEND", "default")
     if mode not in ("default", "flash", "cudnn", "fa4"):
         raise ValueError("ANEMOI_PREFIX_SDPA_BACKEND must be default, flash, cudnn or fa4")
 
@@ -655,6 +658,7 @@ def _dense_prefix_sdpa(
         return call()
 
 
+@hopper_defaults
 def sm89_ragged_h3_attention(
     q_bshd: torch.Tensor,
     k_bshd: torch.Tensor,
@@ -736,13 +740,14 @@ def sm89_ragged_h3_attention(
         query_block_size,
         ratios[0] == 0.0 and not prefix_query_int8
         and (prefix_tokens == 0 or not prefix_kv_int8),
+        q_bshd.device,
     )
 
-    preparation_mode = os.environ.get("ANEMOI_FP16_PREPARATION", "legacy")
+    preparation_mode = runtime_option("ANEMOI_FP16_PREPARATION", "legacy")
     if preparation_mode not in ("legacy", "native"):
         raise ValueError("ANEMOI_FP16_PREPARATION must be legacy or native")
-    native_bf16 = execution_backend == "hopper_native"
-    hopper_mainloop = os.environ.get("ANEMOI_HOPPER_MAINLOOP","owned")
+    native_bf16 = execution_backend in ("hopper_native", "hopper_cudnn")
+    hopper_mainloop = "cudnn" if execution_backend == "hopper_cudnn" else os.environ.get("ANEMOI_HOPPER_MAINLOOP","owned")
     if native_bf16 and hopper_mainloop not in ("owned","cudnn"):
         raise ValueError("ANEMOI_HOPPER_MAINLOOP must be owned or cudnn; no fallback")
     explicit_bf16 = native_bf16 and hopper_mainloop == "cudnn"
@@ -757,7 +762,7 @@ def sm89_ragged_h3_attention(
 
     frames, height, width = video_shape
     current_stream = torch.cuda.current_stream(q_bshd.device)
-    prefix_schedule=os.environ.get("ANEMOI_HOPPER_PREFIX_SCHEDULE","original") if native_bf16 else "original"
+    prefix_schedule=runtime_option("ANEMOI_HOPPER_PREFIX_SCHEDULE","original") if native_bf16 else "original"
     if prefix_schedule not in ("original","after_prepare"):
         raise ValueError(f"unknown Hopper Prefix schedule {prefix_schedule!r}; no fallback")
     prefix_stream = _sm89_prefix_stream(q_bshd.device)

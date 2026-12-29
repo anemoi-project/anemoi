@@ -9,6 +9,7 @@ import sys
 import types
 
 import torch
+from ..hopper_runtime import artifact_path, verify_fa4_config
 
 FA4_COMMIT="928cdea0aaa96ea99a366109cc64d4207a69b84d"
 
@@ -18,6 +19,7 @@ def load_prefix_fa4(source_root):
     root=Path(source_root).resolve(strict=True)
     commit=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
     if commit!=FA4_COMMIT:raise RuntimeError("unreviewed FA4 Hopper source")
+    verify_fa4_config(root)
     existing=sys.modules.get("flash_attn.cute.interface")
     if existing is not None:
         if not Path(existing.__file__).resolve().is_relative_to(root):
@@ -37,7 +39,7 @@ def load_prefix_fa4(source_root):
 
 
 def prefix_fa4_provenance():
-    root=Path(os.environ["ANEMOI_FA4_PREFIX_ROOT"]).resolve(strict=True)
+    root=Path(artifact_path("fa4"))
     names=("interface.py","config.py","flash_fwd_sm90.py","softmax.py","mask.py")
     diff=subprocess.check_output(["git","-C",str(root),"diff","HEAD","--"])
     return dict(root=str(root),commit=FA4_COMMIT,local_diff_sha256=hashlib.sha256(diff).hexdigest(),
@@ -51,7 +53,7 @@ def fa4_hopper_dense_prefix(query,key,value):
         raise ValueError("explicit BF16 same-device Prefix operands required")
     if query.ndim!=4 or key.ndim!=4 or value.shape!=key.shape or query.shape[2:]!=key.shape[2:] or query.size(0)!=key.size(0):
         raise ValueError("MHA BSHD Prefix operands required")
-    fwd=load_prefix_fa4(os.environ["ANEMOI_FA4_PREFIX_ROOT"])
+    fwd=load_prefix_fa4(artifact_path("fa4"))
     # All original Keys, original scale, no sparse mask or dtype conversion.
     output=fwd(query,key,value,softmax_scale=query.size(-1)**-.5,
                _arch=90,num_splits=1,return_lse=False)[0]
