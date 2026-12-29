@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.machinery
+from functools import lru_cache
 import sys
 import types
 from pathlib import Path
@@ -26,6 +27,7 @@ def materialize_explicit(ids,counts,prefix,workspace):
     return workspace
 
 
+@lru_cache(maxsize=1)
 def fa4_interface(source_root):
     root=Path(source_root).resolve(strict=True)
     if "flash_attn" in sys.modules:
