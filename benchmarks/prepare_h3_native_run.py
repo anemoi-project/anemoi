@@ -29,7 +29,7 @@ def main():
     parser.add_argument("--hopper-overlap",action="store_true")
     parser.add_argument("--hopper-inline-cta-target",type=int,choices=(3,4),default=3)
     parser.add_argument("--hopper-index-prefetch",action="store_true")
-    parser.add_argument("--hopper-overlap-variant",type=int,choices=(0,1,2,3,4),default=0)
+    parser.add_argument("--hopper-overlap-variant",type=int,choices=(0,1,2,3,4,5),default=0)
     parser.add_argument("--preparation", choices=("legacy", "native"), required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--pilot", action="store_true")
@@ -52,8 +52,9 @@ def main():
             if not valid:raise ValueError("overlap requires its compiled producer/buffer configuration")
         if args.hopper_inline_cta_target==4 and (args.hopper_producer_warps!=0 or args.hopper_overlap):
             raise ValueError("CTA target4 requires the inline serial warpgroup")
-        if args.hopper_index_prefetch and (args.hopper_producer_warps!=0 or args.hopper_overlap or args.hopper_inline_cta_target!=3):
-            raise ValueError("index prefetch requires inline target3 without overlap")
+        if args.hopper_index_prefetch and (args.hopper_producer_warps!=0 or
+                (args.hopper_overlap and args.hopper_overlap_variant<4) or args.hopper_inline_cta_target!=3):
+            raise ValueError("index prefetch requires inline target3 or uniform overlap")
         for name,path in (("native",args.hopper_native_manifest),("peripheral",args.hopper_peripheral_manifest)):
             if path is None:raise ValueError(f"Hopper {name} manifest required")
             manifest=json.loads(path.read_text())

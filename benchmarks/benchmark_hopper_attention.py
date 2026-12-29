@@ -89,7 +89,9 @@ def main():
             "C1_bf16_early_rescale_stage2":candidate(producer_warps=1,stages=2,overlap=True,overlap_variant=1),
             "C1_bf16_inline_overlap_k1v2":candidate(stages=2,overlap=True,overlap_variant=2),
             "C1_bf16_inline_overlap_completion_sync":candidate(stages=2,overlap=True,overlap_variant=3),
-            "C1_bf16_uniform_overlap":candidate(stages=2,overlap=True,overlap_variant=4)}
+            "C1_bf16_uniform_overlap":candidate(stages=2,overlap=True,overlap_variant=4),
+            "C1_bf16_uniform_overlap_prefetch":candidate(stages=2,overlap=True,overlap_variant=4,index_prefetch=True),
+            "C1_bf16_uniform_overlap_completion_prefetch":candidate(stages=2,overlap=True,overlap_variant=5,index_prefetch=True)}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")

@@ -19,6 +19,7 @@ from validate_integrated_sparse import mathematical_reference
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--candidates",nargs="+",help="explicit subset; baseline is always run for exact route comparison")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa import executor
@@ -28,6 +29,25 @@ def main():
     torch.manual_seed(43)
     torch.backends.cuda.matmul.allow_tf32=False
     original_router=executor._route_sm89_probability
+    # name: backend, producer warps, stages, mainloop, CTA target, Prefix
+    # backend, overlap variant (0 means serial here), index prefetch.
+    configurations={
+        "legacy":("legacy",0,1,"owned",3,"flash",0,False),
+        "inline":("hopper_native",0,1,"owned",3,"flash",0,False),
+        "producer1":("hopper_native",1,2,"owned",3,"flash",0,False),
+        "cudnn":("hopper_native",0,1,"cudnn",3,"flash",0,False),
+        "cta4":("hopper_native",0,1,"owned",4,"flash",0,False),
+        "cudnn_prefix":("hopper_native",0,1,"owned",3,"cudnn",0,False),
+        "uniform":("hopper_native",0,2,"owned",3,"flash",4,False),
+        "uniform_prefetch":("hopper_native",0,2,"owned",3,"flash",4,True),
+        "uniform_completion_prefetch":("hopper_native",0,2,"owned",3,"flash",5,True),
+    }
+    if args.candidates:
+        unknown=set(args.candidates)-configurations.keys()
+        if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
+        configurations={name:configurations[name] for name in dict.fromkeys(["legacy",*args.candidates])}
+    else:
+        configurations={name:configurations[name] for name in ("legacy","inline","producer1","cudnn","cta4","cudnn_prefix")}
     cases=[]
     for prefix in (0,1,64,65,129,1415):
         inputs=[torch.randn(1,prefix+1008,2,128,device="cuda",dtype=torch.bfloat16)*.1 for _ in range(3)]
@@ -40,13 +60,12 @@ def main():
                 captured["route"]=(route.block_ids.clone(),route.fp16_counts.clone())
                 return route
             reference_route=None
-            for backend,pw,stage,mainloop,ctas,prefix_backend in (
-                    ("legacy",0,1,"owned",3,"flash"),("hopper_native",0,1,"owned",3,"flash"),
-                    ("hopper_native",1,2,"owned",3,"flash"),("hopper_native",0,1,"cudnn",3,"flash"),
-                    ("hopper_native",0,1,"owned",4,"flash"),("hopper_native",0,1,"owned",3,"cudnn")):
+            for name,(backend,pw,stage,mainloop,ctas,prefix_backend,variant,prefetch) in configurations.items():
                 with patch.dict(os.environ,{"ANEMOI_SPARSE_BACKEND":backend,"ANEMOI_FP16_PREPARATION":"native",
                                             "ANEMOI_HOPPER_PRODUCER_WARPS":str(pw),"ANEMOI_HOPPER_STAGES":str(stage),
-                                            "ANEMOI_HOPPER_MAINLOOP":mainloop,"ANEMOI_HOPPER_OVERLAP":"0",
+                                            "ANEMOI_HOPPER_MAINLOOP":mainloop,"ANEMOI_HOPPER_OVERLAP":"1" if variant else "0",
+                                            "ANEMOI_HOPPER_OVERLAP_VARIANT":str(variant),
+                                            "ANEMOI_HOPPER_INDEX_PREFETCH":"1" if prefetch else "0",
                                             "ANEMOI_HOPPER_INLINE_CTA_TARGET":str(ctas),
                                             "ANEMOI_PREFIX_SDPA_BACKEND":prefix_backend}), \
                      patch.object(executor,"_route_sm89_probability",side_effect=capture):
@@ -58,7 +77,8 @@ def main():
                     expected=mathematical_reference(*inputs,prefix,layout,reference_route)
                 same_route=all(torch.equal(a,b) for a,b in zip(reference_route,captured["route"]))
                 difference=out.float()-expected
-                result={"prefix":prefix,"maxpool_weight":weight,"backend":backend,"mainloop":mainloop,"producer_warps":pw,"stages":stage,
+                result={"candidate":name,"prefix":prefix,"maxpool_weight":weight,"backend":backend,"mainloop":mainloop,"producer_warps":pw,"stages":stage,
+                        "overlap_variant":variant,"index_prefetch":prefetch,
                         "inline_cta_target":ctas,"prefix_backend":prefix_backend,
                         "route_ids_counts_bitwise_equal":same_route,"output_dtype":str(out.dtype),
                         "fp32_output_pass":torch.allclose(out.float(),expected,atol=.08,rtol=.02),
