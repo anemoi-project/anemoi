@@ -114,6 +114,7 @@ def main():
         "checkpoint_index_sha256": hashlib.sha256(checkpoint_index.read_bytes()).hexdigest(),
         "runtime_commit": receipt["runtime_commit"], "native_extensions": receipt["native_extensions"],
         "backend": receipt["backend"], "preparation": receipt["preparation"],
+        "experiment_arm": receipt.get("experiment_arm", "original Sparse method"),
         "torch_version": torch.__version__,
         "versions": {name: importlib.metadata.version(name) for name in
                      ("nvidia-cudnn-frontend", "nvidia-cutlass-dsl", "apache-tvm-ffi")},
@@ -159,14 +160,15 @@ def main():
         native_module.cudnn_sparse_attention = tracked_native
     elif args.profile_native_call:
         raise ValueError("native-call profiling requires the cuDNN arm")
-    sys.argv = [str(source / "run_experiment.py"), str(source), str(output)]
+    entry = source / receipt.get("entry_point", "run_experiment.py")
+    sys.argv = [str(entry), str(source), str(output)]
     try:
         from diffusers.models.attention_dispatch import attention_backend
 
         with attention_backend("_native_flash"), sdpa_kernel(SDPBackend.FLASH_ATTENTION):
             if torch.backends.cuda.math_sdp_enabled() or torch.backends.cuda.mem_efficient_sdp_enabled():
                 raise RuntimeError("Dense SDPA backend was not pinned exclusively to Flash")
-            runpy.run_path(str(source / "run_experiment.py"), run_name="__main__")
+            runpy.run_path(str(entry), run_name="__main__")
         torch.cuda.synchronize()
         if receipt["backend"] == "cudnn" and not record["native_sparse_calls"]:
             raise RuntimeError("cuDNN arm completed without a native sparse call")

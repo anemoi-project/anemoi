@@ -25,9 +25,12 @@ def main():
     parser.add_argument("--preparation", choices=("legacy", "native"), required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--dense-reference", action="store_true")
     parser.add_argument("--profile-native-call", type=int, default=0,
                         help="capture one cuDNN backend call with the CUDA profiler API; exploratory timing only")
     args = parser.parse_args()
+    if args.dense_reference and (args.pilot or args.backend != "legacy" or args.preparation != "legacy"):
+        raise ValueError("the full native Dense control requires legacy switches and no pilot")
     output = args.output.resolve()
     runtime = args.runtime_source.resolve(strict=True)
     if output.exists():
@@ -51,6 +54,9 @@ def main():
         raise ValueError("this H200 integration preserves the canonical effective TP1 loader")
     if args.pilot:
         configuration["variant"] = "pilot"
+    if args.dense_reference:
+        configuration["variant"] = "dense_reference"
+        shutil.copy2(Path(__file__).with_name("run_h3_dense_reference.py"), source / "run_h3_dense_reference.py")
     changed = [name for name in configuration if configuration[name] != prepared_configuration[name]]
     if changed not in ([], ["variant"]):
         raise RuntimeError("unexpected scientific setting changed after canonical preparation")
@@ -96,7 +102,9 @@ def main():
         "template_sha256": hashlib.sha256(template.read_bytes()).hexdigest(),
         "original_runtime_paths": original_pointers, "runtime_paths": pointers,
         "backend": args.backend, "preparation": args.preparation,
-        "scope": "original 49-update scheduler prefix pilot; no delivered video or formal timing"
+        "scope": "matched native full49-update Dense reference; GPU gates still required"
+                 if args.dense_reference else
+                 "original 49-update scheduler prefix pilot; no delivered video or formal timing"
                  if args.pilot else "formal unchanged canonical H3 settings; GPU gates still required",
         "post_prepare_changed_setting_names": changed,
         "canonical_threshold": expected.get("threshold"),
@@ -107,6 +115,8 @@ def main():
         "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "launcher_sha256": hashlib.sha256(launcher.read_bytes()).hexdigest(),
         "gpu_model_loaded": False,
+        "entry_point": "run_h3_dense_reference.py" if args.dense_reference else "run_experiment.py",
+        "experiment_arm": "Dense" if args.dense_reference else "original Sparse method",
     }
     if not receipt["method_parameters_preserved"]:
         raise RuntimeError("canonical method settings drifted")
