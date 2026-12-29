@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--kittens-root", type=Path, required=True)
     parser.add_argument("--build-directory", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--keep-intermediates",action="store_true",help="retain PTX for compiler-lifetime diagnostics")
     args = parser.parse_args()
     tk = args.kittens_root.resolve(strict=True)
     revision = subprocess.check_output(["git", "-C", str(tk), "rev-parse", "HEAD"], text=True).strip()
@@ -44,6 +45,10 @@ def main():
              "--expt-relaxed-constexpr", "-DKITTENS_HOPPER", "-lineinfo", "-Xptxas=-v",
              "-U__CUDA_NO_HALF_OPERATORS__", "-U__CUDA_NO_HALF_CONVERSIONS__",
              "-U__CUDA_NO_BFLOAT16_CONVERSIONS__", "-U__CUDA_NO_HALF2_OPERATORS__"]
+    if args.keep_intermediates:
+        intermediates=args.build_directory.resolve()/"intermediates"
+        intermediates.mkdir()
+        flags += ["--keep","--keep-dir",str(intermediates)]
     library = load(name="draftattn_hopper_native_" + source_hash[:12],
                    sources=[str(snapshot)], extra_include_paths=[str(tk / "include")],
                    extra_cflags=["-O3", "-std=c++20"], extra_cuda_cflags=flags,
