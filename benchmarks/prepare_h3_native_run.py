@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--hopper-stages",type=int,default=1)
     parser.add_argument("--hopper-producer-warps",type=int,default=0)
     parser.add_argument("--hopper-overlap",action="store_true")
+    parser.add_argument("--hopper-inline-cta-target",type=int,choices=(3,4),default=3)
     parser.add_argument("--preparation", choices=("legacy", "native"), required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--pilot", action="store_true")
@@ -43,6 +44,8 @@ def main():
         if args.preparation!="native":raise ValueError("Hopper BF16 requires native unquantized preparation")
         if args.hopper_stages not in (1,2,3) or args.hopper_producer_warps not in (0,1,4):raise ValueError("uncompiled Hopper configuration")
         if args.hopper_overlap and (args.hopper_stages<2 or args.hopper_producer_warps!=1):raise ValueError("overlap requires stages2+/producer1")
+        if args.hopper_inline_cta_target==4 and (args.hopper_producer_warps!=0 or args.hopper_overlap):
+            raise ValueError("CTA target4 requires the inline serial warpgroup")
         for name,path in (("native",args.hopper_native_manifest),("peripheral",args.hopper_peripheral_manifest)):
             if path is None:raise ValueError(f"Hopper {name} manifest required")
             manifest=json.loads(path.read_text())
@@ -122,6 +125,7 @@ def main():
         environment.update(ANEMOI_HOPPER_NATIVE_MANIFEST=hopper_artifacts["native"]["manifest"],
             ANEMOI_HOPPER_PERIPHERAL_MANIFEST=hopper_artifacts["peripheral"]["manifest"],
             ANEMOI_HOPPER_STAGES=str(args.hopper_stages),ANEMOI_HOPPER_PRODUCER_WARPS=str(args.hopper_producer_warps),
+            ANEMOI_HOPPER_INLINE_CTA_TARGET=str(args.hopper_inline_cta_target),
             ANEMOI_HOPPER_OVERLAP="1" if args.hopper_overlap else "0",ANEMOI_HOPPER_ORDER="0",ANEMOI_HOPPER_MAINLOOP="owned")
     if "CUDA_TOOLKIT_PATH" in os.environ:
         environment["CUDA_TOOLKIT_PATH"] = os.environ["CUDA_TOOLKIT_PATH"]
