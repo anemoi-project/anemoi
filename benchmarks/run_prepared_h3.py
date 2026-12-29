@@ -102,6 +102,10 @@ def main():
     sys.path[:0] = [str(source), pointers["anemoi_pythonpath"], pointers["diffusers_pythonpath"]]
     config = json.loads((source / "experiment_config.json").read_text())
     dependency_record = check_dependencies(output, pointers, config)
+    for name,artifact in receipt.get("hopper_artifacts",{}).items():
+        for key in ("manifest","library"):
+            if hashlib.sha256(Path(artifact[key]).read_bytes()).hexdigest()!=artifact[key+"_sha256"]:
+                raise RuntimeError(f"Hopper {name} {key} changed after preparation")
     if args.check_dependencies_only:
         print(json.dumps(dependency_record, indent=2))
         return
@@ -116,6 +120,7 @@ def main():
         "checkpoint_index_sha256": hashlib.sha256(checkpoint_index.read_bytes()).hexdigest(),
         "runtime_commit": receipt["runtime_commit"], "native_extensions": receipt["native_extensions"],
         "backend": receipt["backend"], "preparation": receipt["preparation"],
+        "hopper_artifacts":receipt.get("hopper_artifacts",{}),
         "experiment_arm": receipt.get("experiment_arm", "original Sparse method"),
         "torch_version": torch.__version__,
         "versions": {name: importlib.metadata.version(name) for name in
@@ -161,11 +166,13 @@ def main():
         first_use_events.append((stage, ordinal, begin, end, wall))
         return result
 
-    if receipt["backend"] == "cudnn":
-        native_module = importlib.import_module("anemoi.layers.attention.mpa.backends.native_sparse")
-        original_native = native_module.cudnn_sparse_attention
+    if receipt["backend"] in ("cudnn","hopper_native"):
+        native_attribute="cudnn_sparse_attention" if receipt["backend"]=="cudnn" else "hopper_native_attention"
+        native_module = importlib.import_module("anemoi.layers.attention.mpa.backends."+
+                                               ("native_sparse" if receipt["backend"]=="cudnn" else "hopper_native"))
+        original_native = getattr(native_module,native_attribute)
         record["native_sparse_calls"] = 0
-        if args.diagnose_first_use:
+        if args.diagnose_first_use and receipt["backend"]=="cudnn":
             original_lower = native_module.lower_explicit_metadata
             record["metadata_calls"] = 0
 
@@ -184,11 +191,11 @@ def main():
             if capture:
                 torch.cuda.synchronize()
                 torch.cuda.cudart().cudaProfilerStart()
-                torch.cuda.nvtx.range_push("H3_native_cudnn_sparse_backend_call")
+                torch.cuda.nvtx.range_push("H3_native_"+receipt["backend"]+"_sparse_backend_call")
             try:
                 operation = lambda: original_native(*operands, **keywords)
                 if args.diagnose_first_use and record["native_sparse_calls"] <= 2:
-                    result = timed_enqueue("cudnn_backend", record["native_sparse_calls"], operation)
+                    result = timed_enqueue(receipt["backend"]+"_backend", record["native_sparse_calls"], operation)
                 else:
                     result = operation()
                 if capture:
@@ -204,9 +211,9 @@ def main():
                     torch.cuda.nvtx.range_pop()
                     torch.cuda.cudart().cudaProfilerStop()
 
-        native_module.cudnn_sparse_attention = tracked_native
+        setattr(native_module,native_attribute,tracked_native)
     elif args.profile_native_call:
-        raise ValueError("native-call profiling requires the cuDNN arm")
+        raise ValueError("native-call profiling requires a native Sparse arm")
     entry = source / receipt.get("entry_point", "run_experiment.py")
     sys.argv = [str(entry), str(source), str(output)]
     try:
@@ -217,8 +224,8 @@ def main():
                 raise RuntimeError("Dense SDPA backend was not pinned exclusively to Flash")
             runpy.run_path(str(entry), run_name="__main__")
         torch.cuda.synchronize()
-        if receipt["backend"] == "cudnn" and not record["native_sparse_calls"]:
-            raise RuntimeError("cuDNN arm completed without a native sparse call")
+        if receipt["backend"] in ("cudnn","hopper_native") and not record["native_sparse_calls"]:
+            raise RuntimeError("native arm completed without a native sparse call")
         if args.profile_native_call and "profiled_native_call" not in record:
             raise RuntimeError("requested native sparse profile was never captured")
         record["status"] = "COMPLETED_REQUIRE_PROFILE_AND_QUALITY_AUDIT"
@@ -229,7 +236,7 @@ def main():
         if original_sdpa is not None:
             torch.nn.functional.scaled_dot_product_attention = original_sdpa
         if original_native is not None:
-            native_module.cudnn_sparse_attention = original_native
+            setattr(native_module,native_attribute,original_native)
         if original_lower is not None:
             native_module.lower_explicit_metadata = original_lower
         if first_use_events:

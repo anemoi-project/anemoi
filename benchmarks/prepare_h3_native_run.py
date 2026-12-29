@@ -21,7 +21,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runtime-source", type=Path, required=True)
     parser.add_argument("--diffusers-runtime", type=Path)
-    parser.add_argument("--backend", choices=("legacy", "cudnn"), required=True)
+    parser.add_argument("--backend", choices=("legacy", "cudnn", "hopper_native"), required=True)
+    parser.add_argument("--hopper-native-manifest",type=Path)
+    parser.add_argument("--hopper-peripheral-manifest",type=Path)
+    parser.add_argument("--hopper-stages",type=int,default=1)
+    parser.add_argument("--hopper-producer-warps",type=int,default=0)
+    parser.add_argument("--hopper-overlap",action="store_true")
     parser.add_argument("--preparation", choices=("legacy", "native"), required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--pilot", action="store_true")
@@ -33,6 +38,19 @@ def main():
     parser.add_argument("--diagnose-first-use", action="store_true")
     parser.add_argument("--prefix-sdpa", choices=("default", "flash", "cudnn"), default="default")
     args = parser.parse_args()
+    hopper_artifacts={}
+    if args.backend=="hopper_native":
+        if args.preparation!="native":raise ValueError("Hopper BF16 requires native unquantized preparation")
+        if args.hopper_stages not in (1,2,3) or args.hopper_producer_warps not in (0,1,4):raise ValueError("uncompiled Hopper configuration")
+        if args.hopper_overlap and (args.hopper_stages<2 or args.hopper_producer_warps!=1):raise ValueError("overlap requires stages2+/producer1")
+        for name,path in (("native",args.hopper_native_manifest),("peripheral",args.hopper_peripheral_manifest)):
+            if path is None:raise ValueError(f"Hopper {name} manifest required")
+            manifest=json.loads(path.read_text())
+            library=Path(manifest["library"]).resolve(strict=True)
+            if manifest["architecture"]!="sm_90a" or hashlib.sha256(library.read_bytes()).hexdigest()!=manifest["library_sha256"]:
+                raise ValueError(f"unverified Hopper {name} binary")
+            hopper_artifacts[name]={"manifest":str(path.resolve()),"manifest_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+                                    "library":str(library),"library_sha256":manifest["library_sha256"]}
     if args.dense_reference and (args.pilot or args.backend != "legacy" or args.preparation != "legacy"):
         raise ValueError("the full native Dense control requires legacy switches and no pilot")
     if args.capture_real_sparse_from and (args.pilot or args.dense_reference or args.backend != "cudnn"):
@@ -100,6 +118,11 @@ def main():
         "H3_MODEL_ROOT": configuration["checkpoint"],
         "ANEMOI_PREFIX_SDPA_BACKEND": args.prefix_sdpa,
     }
+    if hopper_artifacts:
+        environment.update(ANEMOI_HOPPER_NATIVE_MANIFEST=hopper_artifacts["native"]["manifest"],
+            ANEMOI_HOPPER_PERIPHERAL_MANIFEST=hopper_artifacts["peripheral"]["manifest"],
+            ANEMOI_HOPPER_STAGES=str(args.hopper_stages),ANEMOI_HOPPER_PRODUCER_WARPS=str(args.hopper_producer_warps),
+            ANEMOI_HOPPER_OVERLAP="1" if args.hopper_overlap else "0",ANEMOI_HOPPER_ORDER="0",ANEMOI_HOPPER_MAINLOOP="owned")
     if "CUDA_TOOLKIT_PATH" in os.environ:
         environment["CUDA_TOOLKIT_PATH"] = os.environ["CUDA_TOOLKIT_PATH"]
     launcher = output / "run_native.py"
@@ -111,8 +134,8 @@ def main():
         "requires_fresh_gpu_occupancy_and_memory_check": True,
     }
     if args.profile_native_call:
-        if args.backend != "cudnn" or args.profile_native_call < 2:
-            raise ValueError("profile a warmed cuDNN call numbered >=2")
+        if args.backend not in ("cudnn","hopper_native") or args.profile_native_call < 2:
+            raise ValueError("profile a warmed native call numbered >=2")
         launch["argv"] += ["--profile-native-call", str(args.profile_native_call)]
     if args.diagnose_first_use:
         launch["argv"] += ["--diagnose-first-use"]
@@ -127,6 +150,7 @@ def main():
         "template_sha256": hashlib.sha256(template.read_bytes()).hexdigest(),
         "original_runtime_paths": original_pointers, "runtime_paths": pointers,
         "backend": args.backend, "preparation": args.preparation,
+        "hopper_artifacts":hopper_artifacts,
         "prefix_sdpa": args.prefix_sdpa, "diagnose_first_use": args.diagnose_first_use,
         "scope": "one diagnostic update11 forward from admitted update10; no scheduler update or generation timing"
                  if diagnostic_source else
