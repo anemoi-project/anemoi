@@ -16,13 +16,14 @@ class H3ReleaseValidationTests(TestCase):
         sparse.mkdir();dense.mkdir()
         def save(directory,name,value):(directory/name).write_text(json.dumps(value))
         for directory,variant in ((sparse,"full"),(dense,"dense_reference")):
-            save(directory,"run_config.json",dict(seed=43,num_frames=362,variant=variant))
+            save(directory,"run_config.json",dict(run=directory.name,seed=43,num_frames=362,variant=variant))
             save(directory,"runtime_evidence_rank0.json",dict(initial_hash=["video","audio"]))
         save(sparse,"profile.json",dict(denoise_wall_s=150.,ranks=[dict(attention_cuda_s={"core":20.},communication_cuda_s=0.)]))
         save(dense,"profile.json",dict(denoise_wall_s=300.,peak_allocated_GiB=3.,steps=[dict(denoiser_and_scheduler_cuda_ms=10.)]*49))
         save(sparse,"result.json",dict(records=[dict(decision="ACCEPT",diffusion_step=9),
                                                dict(decision="REJECT",diffusion_step=48 if tail_verification else 10,replay_layers=[1,2,3,4,5])]))
         save(sparse,"native_run_status.json",dict(actual_sparse_mainloop="cudnn",native_sparse_calls=1950,peak_allocated_bytes=2*2**30))
+        save(dense,"native_run_status.json",dict(dense_backend="native Torch Flash"))
         phases=["warmup"]*8+["middle"]*39+["tail"]*2
         (sparse/"execution.jsonl").write_text("\n".join(json.dumps(dict(kind="forward_complete",diffusion_step=i+1,phase=p)) for i,p in enumerate(phases)))
         save(root,"quality.json",dict(frames=358))

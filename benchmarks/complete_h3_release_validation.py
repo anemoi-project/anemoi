@@ -121,11 +121,12 @@ def quality(sparse,dense,output):
 def summarize(sparse,dense,output):
     configs=[read(p/"run_config.json") for p in (sparse,dense)]
     differences=[key for key in configs[0].keys()|configs[1].keys() if configs[0].get(key)!=configs[1].get(key)]
-    if differences not in ([],["variant"]):raise AssertionError(differences)
+    if set(differences)-{"run","variant"}:raise AssertionError(differences)
     profiles=[read(p/"profile.json") for p in (sparse,dense)]
     evidence=[read(p/"runtime_evidence_rank0.json") for p in (sparse,dense)]
     if evidence[0]["initial_hash"]!=evidence[1]["initial_hash"]:raise AssertionError("initial AV noise differs")
     result=read(sparse/"result.json");status=read(sparse/"native_run_status.json")
+    dense_status=read(dense/"native_run_status.json")
     if status.get("actual_sparse_mainloop")!="cudnn" or not status.get("native_sparse_calls"):
         raise AssertionError("actual model did not call cuDNN")
     counts=Counter(r["decision"] for r in result["records"])
@@ -147,6 +148,9 @@ def summarize(sparse,dense,output):
         sparse_run=str(sparse),dense_run=str(dense),config_differences=differences,initial_av_noise_equal=True,
         sparse_denoise_wall_s=profiles[0]["denoise_wall_s"],dense_denoise_wall_s=profiles[1]["denoise_wall_s"],
         denoise_speedup=profiles[1]["denoise_wall_s"]/profiles[0]["denoise_wall_s"],decisions=dict(counts),
+        dense_backend=dense_status.get("dense_backend"),
+        fastest_full_model_fa4_dense_reference_verified=False,
+        measurement_note="shared-server exploration with native H3 Dense reference; not H100 acceptance or proof against optimized full-model FA4 Dense",
         accept_rate=accepted/(accepted+rejected) if accepted+rejected else None,native_cudnn_calls=status["native_sparse_calls"],
         peak_allocated_GiB=status["peak_allocated_bytes"]/2**30,internal_frames=configs[0]["num_frames"],
         dense_peak_allocated_GiB=profiles[1]["peak_allocated_GiB"],
