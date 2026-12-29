@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import importlib.metadata
 import json
 import os
@@ -19,9 +20,40 @@ def write_status(output, record):
     (output / "native_run_status.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
+def check_dependencies(output, pointers):
+    """Exercise the real lazy imports before allocating the 66-GB model."""
+    record = {"status": "CHECKING_IMPORTS_WITHOUT_MODEL", "cuda_initialized_before": torch.cuda.is_initialized()}
+    try:
+        modules = {}
+        transformers = importlib.import_module("transformers")
+        for name in ("Qwen2TokenizerFast", "Qwen3VLForConditionalGeneration", "Qwen3VLProcessor"):
+            getattr(transformers, name)
+        for name in ("transformers", "diffusers.modular_pipelines.minimax_h3.modular_blocks_minimax_h3",
+                     "anemoi.models.minimax_h3.runtime"):
+            module = importlib.import_module(name)
+            path = Path(module.__file__).resolve(strict=True)
+            modules[name] = {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                             "cuda_initialized_after_import": torch.cuda.is_initialized()}
+        for name, pointer in (("diffusers", "diffusers_pythonpath"), ("anemoi", "anemoi_pythonpath")):
+            path = Path(importlib.import_module(name).__file__).resolve(strict=True)
+            if not path.is_relative_to(Path(pointers[pointer]).resolve(strict=True)):
+                raise RuntimeError(f"{name} imported outside the frozen runtime: {path}")
+        record.update(status="IMPORT_PASS_NO_MODEL_NOT_GPU_ADMITTED", modules=modules,
+                      versions={name: importlib.metadata.version(name) for name in
+                                ("transformers", "tokenizers", "huggingface-hub", "torch", "torchvision")})
+    except BaseException as error:
+        record.update(status="IMPORT_FAILED", error_type=type(error).__name__, error=str(error)[:2000])
+        raise
+    finally:
+        record["cuda_initialized_after"] = torch.cuda.is_initialized()
+        (output / "native_dependency_preflight.json").write_text(json.dumps(record, indent=2) + "\n")
+    return record
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--experiment", type=Path, required=True)
+    parser.add_argument("--check-dependencies-only", action="store_true")
     args = parser.parse_args()
     output = args.experiment.resolve(strict=True)
     receipt = json.loads((output / "native_preparation_receipt.json").read_text())
@@ -47,6 +79,12 @@ def main():
         binary = runtime / "anemoi/layers/attention/mpa" / name
         if hashlib.sha256(binary.read_bytes()).hexdigest() != expected:
             raise RuntimeError(f"native binary changed: {name}")
+    pointers = json.loads((output / "runtime_paths.json").read_text())
+    sys.path[:0] = [str(source), pointers["anemoi_pythonpath"], pointers["diffusers_pythonpath"]]
+    dependency_record = check_dependencies(output, pointers)
+    if args.check_dependencies_only:
+        print(json.dumps(dependency_record, indent=2))
+        return
     config = json.loads((source / "experiment_config.json").read_text())
     checkpoint_index = Path(config["checkpoint"]) / "transformer/diffusion_pytorch_model.safetensors.index.json"
     weights_bytes = json.loads(checkpoint_index.read_text())["metadata"]["total_size"]
@@ -64,6 +102,7 @@ def main():
                      ("nvidia-cudnn-frontend", "nvidia-cutlass-dsl", "apache-tvm-ffi")},
         "dense_backend": "intentional torch SDPA FLASH_ATTENTION for identical Dense components; never Sparse fallback",
         "pid": os.getpid(),
+        "dependency_preflight": dependency_record,
     }
     if free_bytes < weights_bytes + 28 * 1024 ** 3:
         record["status"] = "INSUFFICIENT_SHARED_GPU_HEADROOM"
@@ -73,8 +112,6 @@ def main():
     write_status(output, record)
     started = time.perf_counter()
     sys.argv = [str(source / "run_experiment.py"), str(source), str(output)]
-    pointers = json.loads((output / "runtime_paths.json").read_text())
-    sys.path[:0] = [str(source), pointers["anemoi_pythonpath"], pointers["diffusers_pythonpath"]]
     try:
         from diffusers.models.attention_dispatch import attention_backend
 

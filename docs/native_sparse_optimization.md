@@ -296,3 +296,15 @@ other jobs, GPU clocks, parallelism, model precision or offload settings.
 Completion still requires auditing the original profile, actual loaded extension
 paths, verification records, and matched quality outputs; a process exit0 alone
 is not a generation/quality pass.
+
+The first model-loading pilot loaded all638 parameters, then failed on a missing
+`Qwen3VLForConditionalGeneration` import from inherited Transformers4.56.0. It
+never entered denoising. The isolated environment now pins Transformers4.57.3
+(`requirements-native-sparse-h3.txt`); the historical environment stays unchanged.
+The launcher exercises the actual Qwen3-VL and H3 modular-pipeline lazy imports
+before model loading and records module paths, hashes and package versions.
+Run the generated launch command with `--check-dependencies-only` appended for a
+preflight without loading weights or running inference. These third-party
+imports can initialize the CUDA context; this is explicitly recorded and must
+not be described as a CPU-only check. This check also rejects Anemoi/Diffusers
+imports outside the frozen runtime pointers. Passing it is not GPU admission.

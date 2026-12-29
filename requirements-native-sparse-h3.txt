@@ -1,0 +1,4 @@
+# Additional CPU/model dependencies for the isolated H200 H3 admission harness.
+# Install only inside the new optimization environment, never a historical env.
+# Keep the already selected Torch/CUDA stack; no extra dependency upgrades.
+transformers==4.57.3
