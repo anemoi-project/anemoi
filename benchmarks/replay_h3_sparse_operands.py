@@ -24,6 +24,7 @@ def main():
     parser.add_argument("--nsys", action="store_true")
     parser.add_argument("--tune-sm90", action="store_true")
     parser.add_argument("--sm90-port", action="store_true")
+    parser.add_argument("--heads", type=int, help="bounded rank-local first-head subset; default all captured heads")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -33,15 +34,22 @@ def main():
               "snapshot_sha256": file_hash(args.snapshot),
               "scope": "same-session alternating frozen real video-query backend calls; not Attention E2E or generation"}
     payload = torch.load(args.snapshot, map_location="cpu", weights_only=True, mmap=True)
-    q, k, v, ids, counts, valid = [payload[n].cuda() for n in (
-        "query", "key", "value", "indices", "counts", "valid_key_counts")]
+    original_heads = payload["query"].size(1)
+    if args.heads is not None and not 1 <= args.heads <= original_heads:
+        parser.error("--heads must be within the captured head count")
+    heads = args.heads or original_heads
+    q, k, v, ids, counts = [payload[n][:, :heads].contiguous().cuda() for n in (
+        "query", "key", "value", "indices", "counts")]
+    valid = payload["valid_key_counts"].cuda()
+    record["head_subset"] = {"captured_heads": original_heads, "selected_first_heads": heads,
+                             "full_production_tp1": heads == original_heads}
     assert q.dtype == k.dtype == v.dtype == torch.float16
     metadata = ExplicitBlockMetadata(ids, counts)
     scale = payload["softmax_scale"]
     record.update(provenance(ROOT))
     record.update({"origin": payload["provenance"], "dtype": str(q.dtype), "query_shape": list(q.shape),
                    "key_shape": list(k.shape), "scale": scale, "script_sha256": file_hash(__file__)})
-    row_counts = payload["counts"][0].float()
+    row_counts = payload["counts"][0, :heads].float()
     record["routing"] = {"min_mean_max": [row_counts.min().item(), row_counts.mean().item(), row_counts.max().item()],
                          "p50_p90_p99": row_counts.flatten().quantile(torch.tensor([.5, .9, .99])).tolist(),
                          "per_head_mean": row_counts.mean(-1).tolist(), "per_head_max": row_counts.max(-1).values.tolist(),
