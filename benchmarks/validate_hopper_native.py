@@ -17,6 +17,9 @@ from validate_sm90_port import fixture
 
 def oracle(arguments):
     q,k,v,ids,counts,valid,scale,prefix = arguments
+    if q.size(1) != k.size(1):
+        k = k.repeat_interleave(q.size(1)//k.size(1),dim=1)
+        v = v.repeat_interleave(q.size(1)//v.size(1),dim=1)
     mask = torch.zeros(q.shape[:3] + (k.size(2),), device=q.device, dtype=torch.bool)
     for b in range(q.size(0)):
         for h in range(q.size(1)):
@@ -94,7 +97,7 @@ def main():
     torch.manual_seed(43)
     torch.backends.cuda.matmul.allow_tf32 = False
     operation = load_hopper_native(str(args.manifest.resolve()))
-    cases = []
+    cases, resources = [], {}
     prefixes = (0,) if args.smoke else (0,1,64,65,129,1415)
     for d in ((128,) if args.smoke else (64,128)):
         for prefix in prefixes:
@@ -103,18 +106,44 @@ def main():
                 expected,expected_lse = oracle(values)
                 for stages in (1,2,3):
                     for order in (0,1):
-                        output,lse = operation(*values,stages,order)
-                        result = {"dimension":d,"prefix":prefix,"video_blocks":vb,"stages":stages,"order":order,
-                                  **errors(output,lse,expected,expected_lse)}
-                        print(json.dumps(result),flush=True)
-                        cases.append(result)
-                        if not result["output_pass"] or not result["lse_pass"]:
-                            raise AssertionError(result)
-    graphs = {} if args.smoke else {f"stages{s}_order{o}":graph_and_streams(operation,s,o)
-                                  for s in (1,2,3) for o in (0,1)}
+                        for pw in (1,4):
+                            output,lse = operation(*values,stages,order,pw)
+                            result = {"dimension":d,"prefix":prefix,"video_blocks":vb,"stages":stages,"order":order,"producer_warps":pw,
+                                      **errors(output,lse,expected,expected_lse)}
+                            print(json.dumps(result),flush=True)
+                            cases.append(result)
+                            if not result["output_pass"] or not result["lse_pass"]:
+                                raise AssertionError(result)
+                            key=f"D{d}_stages{stages}_producer{pw}"
+                            if key not in resources:
+                                info=torch.ops.draftattn_hopper_native.resources(values[0],stages,pw)
+                                resources[key]=dict(zip(("registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
+                                                       "local_bytes_per_thread","threads_per_cta","estimated_resident_ctas"),info))
+    edges=[]
+    if not args.smoke:
+        for d in (64,128):
+            for scale in (.01,.3):
+                values=list(bf16_fixture(65,d,scale,batch=2,video_blocks=4))
+                # GQA, distinct batch extents, and a nonempty route whose every
+                # selected block has zero valid Keys must all preserve semantics.
+                values[1],values[2]=values[1][:,:1].contiguous(),values[2][:,:1].contiguous()
+                values[5][0].zero_()
+                values[5][1,::2]=1
+                values[5][1,1::2]=0
+                expected,expected_lse=oracle(values)
+                for s in (1,2,3):
+                    for pw in (1,4):
+                        result={"dimension":d,"scale":scale,"stages":s,"producer_warps":pw,
+                                **errors(*operation(*values,s,0,pw),expected,expected_lse)}
+                        edges.append(result)
+                        if not result["output_pass"] or not result["lse_pass"]:raise AssertionError(result)
+    graphs = {} if args.smoke else {f"stages{s}_order{o}_producer{pw}":graph_and_streams(
+                                  lambda *a,pw=pw:operation(*a,pw),s,o)
+                                  for s in (1,2,3) for o in (0,1) for pw in (1,4)}
     record = {"scope":"native BF16 WGMMA/TMA mathematical and lifetime gate, not performance",
               "build":json.loads(args.manifest.read_text()),"script_sha256":file_hash(__file__),
-              "gpu":torch.cuda.get_device_name(),"cases":cases,"graph_and_streams":graphs,
+              "gpu":torch.cuda.get_device_name(),"cases":cases,"edge_cases":edges,"graph_and_streams":graphs,
+              "compiled_resources":resources,"resource_note":"CUDA function attributes and occupancy model; not measured hardware counters",
               "reference":"FP32 QK, exact implicit-Prefix selection, valid-length masked softmax, FP32 PV and natural LSE",
               "occupancy_before":before,"occupancy_after":inventory()}
     args.output.parent.mkdir(parents=True,exist_ok=True)

@@ -41,19 +41,22 @@ __device__ void empty_output(const Globals<D>& g, int b, int h, int qrow, int la
   for (int i=lane; i<64; i+=threads) g.lse[base + i] = -CUDART_INF_F;
 }
 
-template<int D, int Stages>
-__global__ __launch_bounds__(256, 1)
+template<int D, int Stages, bool CompactProducer>
+__global__ __launch_bounds__(CompactProducer ? 160 : 256, CompactProducer ? 2 : 1)
 void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
 #if defined(__CUDA_ARCH_FEAT_SM90_ALL)
   using Tile = typename Globals<D>::tile;
   using LTile = typename Globals<D>::ltile;
+  constexpr int threads = CompactProducer ? 160 : 256;
+  constexpr int consumer_start = CompactProducer ? 0 : 128;
+  constexpr int producer_start = CompactProducer ? 128 : 0;
   const int b = blockIdx.z;
   const int h = g.order == 0 ? blockIdx.x / g.qrows : blockIdx.x % g.heads;
   const int qr = g.order == 0 ? blockIdx.x % g.qrows : blockIdx.x / g.heads;
   const int row = (b * g.heads + h) * g.qrows + qr;
   const int count = g.counts[row];
   if (count == 0) {
-    empty_output(g,b,h,qr,threadIdx.x,256);
+    empty_output(g,b,h,qr,threadIdx.x,threads);
     return;
   }
   const int kh = h / (g.heads / g.kvheads);
@@ -73,9 +76,12 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
     }
   }
   __syncthreads();
-  if (threadIdx.x < 128) {
-    warpgroup::decrease_registers<24>();
-    if (threadIdx.x == 0) {
+  const bool producer = CompactProducer ? threadIdx.x >= 128 : threadIdx.x < 128;
+  if (producer) {
+    // setmaxnreg is a full-warpgroup operation. A single producer warp uses
+    // ordinary register allocation and must not participate in redistribution.
+    if constexpr (!CompactProducer) warpgroup::decrease_registers<24>();
+    if (threadIdx.x == producer_start) {
       coord<Tile> q_coord = {b,h,qr,0};
       tma::expect_bytes(q_ready,sizeof(Tile));
       tma::load_async(q[0],g.q,q_coord,q_ready);
@@ -93,7 +99,7 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
     }
     return;
   }
-  warpgroup::increase_registers<232>();
+  if constexpr (!CompactProducer) warpgroup::increase_registers<232>();
   rt_fl<16,64> scores;
   rt_bf<16,64> probabilities;
   rt_fl<16,D> output;
@@ -137,10 +143,10 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
     // Named barrier1 belongs only to the consumer warpgroup. The producer
     // can overwrite a ring slot only after all outstanding WGMMA reads finish.
     warpgroup::sync(1);
-    if (threadIdx.x == 128) arrive(released[slot]);
+    if (threadIdx.x == consumer_start) arrive(released[slot]);
   }
   if (!any_valid) {
-    empty_output(g,b,h,qr,threadIdx.x-128,128);
+    empty_output(g,b,h,qr,threadIdx.x-consumer_start,128);
     return;
   }
   div_row(output,output,norm);
@@ -150,7 +156,7 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
   add(norm,norm,scaled_maximum);
   warpgroup::store(l[0],norm);
   warpgroup::sync(1);
-  if (threadIdx.x / 32 == 4) {
+  if (threadIdx.x / 32 == consumer_start / 32) {
     coord<Tile> out_coord = {b,h,qr,0};
     coord<LTile> lse_coord = {b,h,0,qr};
     tma::store_async(g.o,q[0],out_coord);
@@ -164,7 +170,16 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
 #endif
 }
 
-template<int D, int Stages>
+template<int D, int Stages> constexpr int shared_bytes() {
+  using G = Globals<D>;
+  // The extern base is 1024-aligned, and every preceding Tile is a multiple
+  // of 1024 bytes. The allocator adds no leading/inter-Tile padding. LTile
+  // is last, so no trailing alignment reserve is needed either.
+  static_assert(sizeof(typename G::tile) % 1024 == 0);
+  return sizeof(typename G::tile)*(1+2*Stages)+sizeof(typename G::ltile);
+}
+
+template<int D, int Stages, bool CompactProducer>
 void launch(torch::Tensor q, torch::Tensor k, torch::Tensor v,
             torch::Tensor ids, torch::Tensor counts, torch::Tensor valid,
             torch::Tensor out, torch::Tensor lse, float scale, int prefix, int order) {
@@ -177,15 +192,15 @@ void launch(torch::Tensor q, torch::Tensor k, torch::Tensor v,
       LG{lse.data_ptr<float>(),b,h,1,qs},ptr(out),lse.data_ptr<float>(),
       ids.data_ptr<int32_t>(),counts.data_ptr<int32_t>(),valid.data_ptr<int32_t>(),
       int(qs/64),int(ks/64),int(h),int(kh),int(ids.size(3)),prefix,order,scale};
-  constexpr int bytes=sizeof(typename G::tile)*(1+2*Stages)+sizeof(typename G::ltile)+1024;
-  auto kernel=draftattn_hopper_ws_bf16<D,Stages>;
+  constexpr int bytes=shared_bytes<D,Stages>();
+  auto kernel=draftattn_hopper_ws_bf16<D,Stages,CompactProducer>;
   C10_CUDA_CHECK(cudaFuncSetAttribute(kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,bytes));
-  kernel<<<dim3((qs/64)*h,1,b),256,bytes,at::cuda::getCurrentCUDAStream(q.get_device())>>>(g);
+  kernel<<<dim3((qs/64)*h,1,b),CompactProducer ? 160 : 256,bytes,at::cuda::getCurrentCUDAStream(q.get_device())>>>(g);
 }
 
 std::tuple<torch::Tensor,torch::Tensor> forward(
     torch::Tensor q,torch::Tensor k,torch::Tensor v,torch::Tensor ids,
-    torch::Tensor counts,torch::Tensor valid,double scale,int64_t prefix,int64_t stages,int64_t order) {
+    torch::Tensor counts,torch::Tensor valid,double scale,int64_t prefix,int64_t stages,int64_t order,int64_t producer_warps) {
   TORCH_CHECK(q.is_cuda(),"Hopper native inputs must be CUDA");
   c10::cuda::CUDAGuard guard(q.device());
   auto props=at::cuda::getCurrentDeviceProperties();
@@ -206,9 +221,11 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
               valid.sizes()==torch::IntArrayRef({q.size(0),k.size(2)/64}),"metadata shape mismatch");
   TORCH_CHECK(prefix>=0 && prefix<=k.size(2)/64 && std::isfinite(scale) && scale>0,"invalid Prefix/scale");
   TORCH_CHECK(stages>=1 && stages<=3 && (order==0 || order==1),"uncompiled pipeline/order requested");
+  TORCH_CHECK(producer_warps==1 || producer_warps==4,"producer_warps must be 1 or 4");
   auto out=torch::empty_like(q);
   auto lse=torch::empty({q.size(0),q.size(1),q.size(2)},q.options().dtype(at::kFloat));
-#define DISPATCH(D,S) launch<D,S>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order))
+#define DISPATCH(D,S) do { if(producer_warps==1) launch<D,S,true>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order)); \
+                     else launch<D,S,false>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order)); } while(0)
   if (q.size(3)==64) {
     if(stages==1) DISPATCH(64,1); else if(stages==2) DISPATCH(64,2); else DISPATCH(64,3);
   } else {
@@ -218,12 +235,43 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   C10_CUDA_KERNEL_LAUNCH_CHECK();
   return {out,lse};
 }
+
+template<int D,int S,bool Compact> std::vector<int64_t> resource_info() {
+  auto kernel=draftattn_hopper_ws_bf16<D,S,Compact>;
+  constexpr int dynamic_bytes=shared_bytes<D,S>();
+  constexpr int threads=Compact ? 160 : 256;
+  C10_CUDA_CHECK(cudaFuncSetAttribute(kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,dynamic_bytes));
+  cudaFuncAttributes attributes;
+  C10_CUDA_CHECK(cudaFuncGetAttributes(&attributes,kernel));
+  int resident=0;
+  C10_CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&resident,kernel,threads,dynamic_bytes));
+  return {attributes.numRegs,int64_t(attributes.sharedSizeBytes),dynamic_bytes,
+          int64_t(attributes.localSizeBytes),threads,resident};
+}
+
+std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_warps) {
+  TORCH_CHECK(q.is_cuda(),"CUDA query required");
+  c10::cuda::CUDAGuard guard(q.device());
+  auto props=at::cuda::getCurrentDeviceProperties();
+  TORCH_CHECK(props->major==9 && props->minor==0,"SM90 only");
+  TORCH_CHECK(q.dim()==4 && (q.size(3)==64 || q.size(3)==128),"D64/D128 required");
+  TORCH_CHECK(stages>=1 && stages<=3 && (producer_warps==1 || producer_warps==4),"uncompiled resources requested");
+#define RES(D,S) if(producer_warps==1) return resource_info<D,S,true>(); else return resource_info<D,S,false>()
+  if(q.size(3)==64) {
+    if(stages==1) { RES(64,1); } if(stages==2) { RES(64,2); } RES(64,3);
+  } else {
+    if(stages==1) { RES(128,1); } if(stages==2) { RES(128,2); } RES(128,3);
+  }
+#undef RES
+}
 } // namespace draftattn_hopper
 
 TORCH_LIBRARY(draftattn_hopper_native,lib) {
   lib.def("forward(Tensor q, Tensor k, Tensor v, Tensor ids, Tensor counts, Tensor valid, "
-          "float scale, int prefix=0, int stages=2, int order=0) -> (Tensor, Tensor)");
+          "float scale, int prefix=0, int stages=2, int order=0, int producer_warps=4) -> (Tensor, Tensor)");
+  lib.def("resources(Tensor q, int stages=2, int producer_warps=4) -> int[]");
 }
 TORCH_LIBRARY_IMPL(draftattn_hopper_native,CUDA,lib) {
   lib.impl("forward",TORCH_FN(draftattn_hopper::forward));
+  lib.impl("resources",TORCH_FN(draftattn_hopper::resources));
 }

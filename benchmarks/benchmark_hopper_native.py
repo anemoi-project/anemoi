@@ -69,8 +69,12 @@ def main():
             "script_sha256":file_hash(__file__),"occupancy_before":before,
             "counts_min_mean_max":[counts.min().item(),counts.float().mean().item(),counts.max().item()],
             "candidate_rejections":{},"first_call":{},"sampled_fp32_reference":{}}
-    calls={f"C1_stages{s}_order{o}":(lambda s=s,o=o:native(q,k,v,ids,counts,valid,scale,prefix,s,o))
-           for s in (1,2,3) for o in (0,1)}
+    calls={f"C1_stages{s}_order{o}_producer{pw}":(lambda s=s,o=o,pw=pw:native(q,k,v,ids,counts,valid,scale,prefix,s,o,pw))
+           for s in (1,2,3) for o in (0,1) for pw in (1,4)}
+    record["compiled_resources"]={f"stages{s}_producer{pw}":torch.ops.draftattn_hopper_native.resources(q,s,pw)
+                                  for s in (1,2,3) for pw in (1,4)}
+    record["resource_fields"]=["registers_per_thread","static_shared_bytes","dynamic_shared_bytes",
+                               "local_bytes_per_thread","threads_per_cta","estimated_resident_ctas"]
     if args.legacy_binary:
         torch.ops.load_library(str(args.legacy_binary.resolve()))
         record["legacy_binary"]={"path":str(args.legacy_binary),"sha256":file_hash(args.legacy_binary)}
