@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -83,9 +84,25 @@ def recover_native_state(saved, expected_hash):
 
 snapshots = []
 call_count = 0
-capture_layers = (1, 25, 50)
+capture_layers = tuple(int(value) for value in os.environ.get("ANEMOI_CAPTURE_LAYERS","1,25,50").split(","))
+assert capture_layers and tuple(sorted(set(capture_layers))) == capture_layers and min(capture_layers)>=1 and max(capture_layers)<=50
+capture_raw_inputs = os.environ.get("ANEMOI_CAPTURE_RAW_INPUTS","0") == "1"
+current_raw_inputs = None
 from anemoi.layers.attention.mpa.backends import native_sparse
 original_native = native_sparse.cudnn_sparse_attention
+
+if capture_raw_inputs:
+    from anemoi.layers.attention.mpa import executor as original_executor
+    original_entry = original_executor.sm89_ragged_h3_attention
+
+    def capture_original_entry(query,key,value,*arguments,**keywords):
+        global current_raw_inputs
+        assert current_raw_inputs is None,"unexpected reentrant Sparse attention"
+        current_raw_inputs=(query,key,value,keywords)
+        try:return original_entry(query,key,value,*arguments,**keywords)
+        finally:current_raw_inputs=None
+
+    original_executor.sm89_ragged_h3_attention=capture_original_entry
 
 
 def capture_native(query, key, value, metadata, valid, **keywords):
@@ -95,6 +112,9 @@ def capture_native(query, key, value, metadata, valid, **keywords):
     if call_count not in capture_layers:
         return result
     payload_bytes = sum(t.nbytes for t in (query, key, value, metadata.indices, metadata.counts, valid))
+    if capture_raw_inputs:
+        assert current_raw_inputs is not None,"raw capture did not come from the Sparse executor"
+        payload_bytes += sum(t.nbytes for t in current_raw_inputs[:3])
     if shutil.disk_usage(OUTPUT).free < payload_bytes + 10 * 1024**3:
         raise RuntimeError("insufficient disk for a bounded real-operand snapshot")
     counts = metadata.counts.detach().cpu()
@@ -113,6 +133,23 @@ def capture_native(query, key, value, metadata, valid, **keywords):
                        "runtime_commit": RECEIPT["runtime_commit"],
                        "native_extensions": RECEIPT["native_extensions"]},
     }
+    if capture_raw_inputs:
+        raw_q,raw_k,raw_v,options=current_raw_inputs
+        from anemoi.layers.attention.mpa.layout import materialize_ragged_2d_layout
+        from anemoi.layers.attention.mpa.backends.sm89_k64 import prepare_h3_sm89_int8_operands
+        layout=materialize_ragged_2d_layout(query.device,frames=options["video_shape"][0],
+            height=options["video_shape"][1],width=options["video_shape"][2],logical_block=64,
+            enable_anchors=options.get("enable_anchors",False))
+        prepared=prepare_h3_sm89_int8_operands(*(t.permute(0,2,1,3) for t in (raw_q,raw_k,raw_v)),
+            layout.indices,layout.slot_valid,layout.counts,prefix_tokens=options["prefix_tokens"],
+            query_block_size=64,smooth_k=False,has_maxpool=False,quantize_operands=False)
+        assert all(torch.equal(a,b) for a,b in zip(prepared[2:5],(query,key,value))),"raw inputs do not reproduce executed packed operands"
+        del prepared
+        payload.update(raw_query_bshd=raw_q.detach().cpu(),raw_key_bshd=raw_k.detach().cpu(),raw_value_bshd=raw_v.detach().cpu(),
+            layout_indices=layout.indices.cpu(),layout_slot_valid=layout.slot_valid.cpu(),
+            layout_counts=layout.counts.cpu(),layout_inverse=layout.inverse.cpu(),
+            raw_input_dtype=str(raw_q.dtype),video_shape=list(options["video_shape"]),
+            prefix_tokens=options["prefix_tokens"],raw_to_executed_packing_bitwise_equal=True)
     target = OUTPUT / f"real_sparse_layer{call_count:02d}.pt"
     started = time.perf_counter()
     with target.open("xb") as stream:
