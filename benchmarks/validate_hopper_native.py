@@ -109,7 +109,7 @@ def main():
     parser.add_argument("--overlap-only",action="store_true")
     parser.add_argument("--inline-cta-target",type=int,choices=(3,4),default=3)
     parser.add_argument("--index-prefetch",action="store_true")
-    parser.add_argument("--overlap-variant",type=int,choices=(0,1,2,3),default=0)
+    parser.add_argument("--overlap-variant",type=int,choices=(0,1,2,3,4),default=0)
     args = parser.parse_args()
     if args.output.exists(): raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa.backends.hopper_native import load_hopper_native

@@ -470,6 +470,147 @@ void draftattn_hopper_inline_overlap_bf16(const __grid_constant__ Globals<D> g) 
 #endif
 }
 
+// Compiler-only operand fences: preserve the lifetime of both async MMA
+// destinations and register-source P until the explicit wait retires them.
+// Unlike mma_fence(), this emits no hardware WGMMA/proxy fence.
+template<class Tile> __device__ inline void compiler_tile_fence(Tile& tile) {
+  #pragma unroll
+  for(int i=0;i<Tile::height;++i) {
+    #pragma unroll
+    for(int j=0;j<Tile::width;++j) {
+      #pragma unroll
+      for(int k=0;k<Tile::packed_per_tile;++k) {
+        if constexpr(std::is_same_v<typename Tile::T,float>) {
+          asm volatile("" : "+f"(tile.tiles[i][j].data[k].x) :: "memory");
+          asm volatile("" : "+f"(tile.tiles[i][j].data[k].y) :: "memory");
+        } else asm volatile("" : "+r"(*reinterpret_cast<uint32_t*>(&tile.tiles[i][j].data[k])) :: "memory");
+      }
+    }
+  }
+}
+
+template<class Scores,class Vec>
+__device__ inline void uniform_online_softmax(Scores& scores,int valid,float scale2,
+    Vec& maximum,Vec& norm,Vec& rescale,Vec& scaled_maximum) {
+  copy(rescale,maximum);mul(rescale,rescale,scale2);
+  right_fill(scores,scores,valid,base_types::constants<float>::neg_infty());
+  row_max(maximum,scores,maximum);
+  mul(scores,scores,scale2);mul(scaled_maximum,maximum,scale2);
+  // A zero-valid block before any valid block has max=-inf. Use zero only
+  // for the exponent offset; retain the true running maximum and norm=0.
+  #pragma unroll
+  for(int i=0;i<Vec::outer_dim;++i) {
+    #pragma unroll
+    for(int j=0;j<Vec::inner_dim;++j) {
+      auto& x=scaled_maximum.data[i][j];
+      x.x=x.x==-CUDART_INF_F ? 0.f : x.x;
+      x.y=x.y==-CUDART_INF_F ? 0.f : x.y;
+    }
+  }
+  sub_row(scores,scores,scaled_maximum);exp2(scores,scores);
+  sub(rescale,rescale,scaled_maximum);exp2(rescale,rescale);
+  mul(norm,norm,rescale);row_sum(norm,scores,norm);
+}
+
+// Uniform MMA prologue / steady state / drain. Invalid selected blocks still
+// issue their physical MMA tiles, with P=0 and no effective Keys. This avoids
+// divergent MMA paths that PTXAS C7518 serialized in the first overlap design.
+template<int D>
+__global__ __launch_bounds__(128,3)
+void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g) {
+#if defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  using Tile=typename Globals<D>::tile;
+  using LTile=typename Globals<D>::ltile;
+  const int b=blockIdx.z;
+  const int h=g.order==0 ? blockIdx.x/g.qrows : blockIdx.x%g.heads;
+  const int qr=g.order==0 ? blockIdx.x%g.qrows : blockIdx.x/g.heads;
+  const int row=(b*g.heads+h)*g.qrows+qr,count=g.counts[row];
+  if(count==0) {empty_output(g,b,h,qr,threadIdx.x,128);return;}
+  const int kh=h/(g.heads/g.kvheads);
+  extern __shared__ __align__(1024) int shared[];
+  tma_swizzle_allocator allocator(shared);
+  Tile (&q)[1]=allocator.allocate<Tile,1>();
+  Tile (&k)[1]=allocator.allocate<Tile,1>();
+  Tile (&v)[2]=allocator.allocate<Tile,2>();
+  LTile (&l)[1]=allocator.allocate<LTile,1>();
+  __shared__ semaphore q_ready,k_ready,v_ready[2];
+  if(threadIdx.x==0) {
+    init_semaphore(q_ready,0,1);init_semaphore(k_ready,0,1);
+    init_semaphore(v_ready[0],0,1);init_semaphore(v_ready[1],0,1);
+  }
+  __syncthreads();
+  const int id0=block_id(g,row,0);
+  if(threadIdx.x==0) {
+    tma::expect_bytes(q_ready,sizeof(Tile));
+    tma::load_async(q[0],g.q,coord<Tile>{b,h,qr,0},q_ready);
+    tma::expect_bytes(k_ready,sizeof(Tile));
+    tma::load_async(k[0],g.k,coord<Tile>{b,kh,id0,0},k_ready);
+    tma::expect_bytes(v_ready[0],sizeof(Tile));
+    tma::load_async(v[0],g.v,coord<Tile>{b,kh,id0,0},v_ready[0]);
+  }
+  rt_fl<16,64> scores;
+  rt_bf<16,64> probabilities;
+  rt_fl<16,D> output;
+  col_vec<rt_fl<16,64>> maximum,norm,rescale,scaled_maximum;
+  neg_infty(maximum);zero(norm);zero(output);
+  const float scale2=g.scale*1.4426950408889634f;
+  bool any_valid=g.valid[b*g.kvblocks+id0]>0;
+  wait(q_ready,0);wait(k_ready,0);
+  warpgroup::mm_ABt(scores,q[0],k[0]);warpgroup::mma_async_wait();
+  compiler_tile_fence(scores);
+  warpgroup::sync(1);
+  if(threadIdx.x==0 && count>1) {
+    const int id1=block_id(g,row,1);
+    tma::expect_bytes(k_ready,sizeof(Tile));
+    tma::load_async(k[0],g.k,coord<Tile>{b,kh,id1,0},k_ready);
+    tma::expect_bytes(v_ready[1],sizeof(Tile));
+    tma::load_async(v[1],g.v,coord<Tile>{b,kh,id1,0},v_ready[1]);
+  }
+  uniform_online_softmax(scores,g.valid[b*g.kvblocks+id0],scale2,maximum,norm,rescale,scaled_maximum);
+  copy(probabilities,scores);
+  for(int i=1;i<count;++i) {
+    const int valid=g.valid[b*g.kvblocks+block_id(g,row,i)];
+    wait(k_ready,i&1);
+    warpgroup::mm_ABt(scores,q[0],k[0]);
+    mul_row(output,output,rescale);
+    wait(v_ready[(i-1)&1],((i-1)/2)&1);
+    warpgroup::mma_AB(output,probabilities,v[(i-1)&1]);
+    warpgroup::mma_async_wait<1>();compiler_tile_fence(scores);
+    warpgroup::sync(1);
+    if(threadIdx.x==0 && i+1<count) {
+      const int next=block_id(g,row,i+1);
+      tma::expect_bytes(k_ready,sizeof(Tile));
+      tma::load_async(k[0],g.k,coord<Tile>{b,kh,next,0},k_ready);
+    }
+    uniform_online_softmax(scores,valid,scale2,maximum,norm,rescale,scaled_maximum);
+    warpgroup::mma_async_wait();
+    compiler_tile_fence(output);compiler_tile_fence(probabilities);
+    warpgroup::sync(1);
+    if(threadIdx.x==0 && i+1<count) {
+      const int next=block_id(g,row,i+1),slot=(i+1)&1;
+      tma::expect_bytes(v_ready[slot],sizeof(Tile));
+      tma::load_async(v[slot],g.v,coord<Tile>{b,kh,next,0},v_ready[slot]);
+    }
+    copy(probabilities,scores);any_valid|=valid>0;
+  }
+  mul_row(output,output,rescale);
+  wait(v_ready[(count-1)&1],((count-1)/2)&1);
+  warpgroup::mma_AB(output,probabilities,v[(count-1)&1]);
+  warpgroup::mma_async_wait();compiler_tile_fence(output);
+  if(!any_valid) {empty_output(g,b,h,qr,threadIdx.x,128);return;}
+  div_row(output,output,norm);warpgroup::store(q[0],output);
+  mul(scaled_maximum,maximum,g.scale);log(norm,norm);add(norm,norm,scaled_maximum);
+  warpgroup::store(l[0],norm);warpgroup::sync(1);
+  if(threadIdx.x/32==0) {
+    tma::store_async(g.o,q[0],coord<Tile>{b,h,qr,0});
+    tma::store_async(g.l,l[0],coord<LTile>{b,h,0,qr});
+    tma::store_async_wait();
+  }
+#else
+  asm volatile("trap;");
+#endif
+}
+
 template<int D, int Stages> constexpr int shared_bytes() {
   using G = Globals<D>;
   // The extern base is 1024-aligned, and every preceding Tile is a multiple
@@ -494,7 +635,7 @@ void launch(torch::Tensor q, torch::Tensor k, torch::Tensor v,
       int(qs/64),int(ks/64),int(h),int(kh),int(ids.size(3)),prefix,order,scale};
   const bool inline_overlap=overlap && overlap_variant>=2;
   const int bytes=inline_overlap ? shared_bytes<D,1>()+sizeof(typename Globals<D>::tile) : shared_bytes<D,Stages>();
-  auto kernel=overlap ? (inline_overlap ? (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>) :
+  auto kernel=overlap ? (inline_overlap ? (overlap_variant==4 ? draftattn_hopper_uniform_overlap_bf16<D> : (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>)) :
       (overlap_variant==1 ? draftattn_hopper_overlap_bf16<D,Stages,true> : draftattn_hopper_overlap_bf16<D,Stages>)) :
       draftattn_hopper_ws_bf16<D,Stages,ProducerWarps,InlineCtas,IndexPrefetch>;
   C10_CUDA_CHECK(cudaFuncSetAttribute(kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,bytes));
@@ -525,7 +666,7 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   TORCH_CHECK(prefix>=0 && prefix<=k.size(2)/64 && std::isfinite(scale) && scale>0,"invalid Prefix/scale");
   TORCH_CHECK(stages>=1 && stages<=3 && (order==0 || order==1),"uncompiled pipeline/order requested");
   TORCH_CHECK(producer_warps==0 || producer_warps==1 || producer_warps==4,"producer_warps must be 0, 1 or 4");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=3 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=4 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"overlap variant requires its compiled producer/buffer configuration");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"CTA target4 requires inline producer0 without overlap");
   TORCH_CHECK(!index_prefetch || (producer_warps==0 && !overlap && inline_cta_target==3),"index prefetch requires inline target3");
@@ -548,7 +689,7 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
 
 template<int D,int S,int ProducerWarps,int InlineCtas=3,bool IndexPrefetch=false> std::vector<int64_t> resource_info(bool overlap,int overlap_variant) {
   const bool inline_overlap=overlap && overlap_variant>=2;
-  auto kernel=overlap ? (inline_overlap ? (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>) :
+  auto kernel=overlap ? (inline_overlap ? (overlap_variant==4 ? draftattn_hopper_uniform_overlap_bf16<D> : (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>)) :
       (overlap_variant==1 ? draftattn_hopper_overlap_bf16<D,S,true> : draftattn_hopper_overlap_bf16<D,S>)) :
       draftattn_hopper_ws_bf16<D,S,ProducerWarps,InlineCtas,IndexPrefetch>;
   const int dynamic_bytes=inline_overlap ? shared_bytes<D,1>()+sizeof(typename Globals<D>::tile) : shared_bytes<D,S>();
@@ -569,7 +710,7 @@ std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_w
   TORCH_CHECK(props->major==9 && props->minor==0,"SM90 only");
   TORCH_CHECK(q.dim()==4 && (q.size(3)==64 || q.size(3)==128),"D64/D128 required");
   TORCH_CHECK(stages>=1 && stages<=3 && (producer_warps==0 || producer_warps==1 || producer_warps==4),"uncompiled resources requested");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=3 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=4 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"invalid overlap producer/stages");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"invalid CTA target");
   TORCH_CHECK(!index_prefetch || (producer_warps==0 && !overlap && inline_cta_target==3),"index prefetch requires inline target3");
