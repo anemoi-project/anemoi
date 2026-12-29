@@ -142,7 +142,13 @@ def kernel_profiles(calls, repeats=3):
                 if target is kernels:
                     total += event.device_time_total
             samples.append(total / 1000)
-        profiles[name] = {"gpu_compute_ms": samples, "median_gpu_compute_ms": statistics.median(samples),
+        # Another CUPTI client (e.g. nsys) can own collection and leave the
+        # Torch profiler with no CUDA events. Zero is missing evidence, not a
+        # zero-time kernel or a valid speedup denominator.
+        available = bool(kernels) and all(sample > 0 for sample in samples)
+        profiles[name] = {"gpu_compute_ms": samples, "median_gpu_compute_ms": statistics.median(samples) if available else None,
+                          "available": available,
+                          "unavailable_reason": None if available else "no CUDA compute events; possible CUPTI collector conflict; use separate Nsight capture",
                           "kernels": kernels, "memory_activities": memory,
                           "scope": "sum of compute kernels inside raw backend call, profiler overhead possible"}
     return profiles

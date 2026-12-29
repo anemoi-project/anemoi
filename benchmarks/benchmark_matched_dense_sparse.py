@@ -1,7 +1,7 @@
-"""Matched same-card Dense denominators, with CPU-generated hash-verified operands.
+"""Matched same-card Dense/Sparse audit with hash-verified operands.
 
 Reports video-query kernel scope separately from complete Attention E2E. This is
-synthetic Attention, never a full-model or generation speedup measurement.
+synthetic or captured actual Attention, never a generation speedup measurement.
 """
 from __future__ import annotations
 
@@ -103,6 +103,7 @@ def main():
     parser.add_argument("--profile-repeats", type=int, default=3)
     parser.add_argument("--nsys", action="store_true")
     parser.add_argument("--profile-attention", action="store_true")
+    parser.add_argument("--skip-torch-profile", action="store_true",help="use with external CUPTI collection; never report missing CUDA events as zero time")
     parser.add_argument("--test-prefix-cudnn", action="store_true")
     parser.add_argument("--sm90-port", action="store_true")
     parser.add_argument("--snapshot",type=Path,help="hash-verified actual raw H3 snapshot; explicit BF16-to-FP16 audit arm")
@@ -141,6 +142,7 @@ def main():
             del operand
         record.update(scope="actual H3 raw capture, matched FP16 casting and original router; not generation",
             input_recipe="captured model BF16 -> explicit FP16 audit operands; BF16 arms are separate",
+            dtype="original captured BF16 explicitly cast to FP16 before execution; all measured operands and arithmetic paths FP16",
             source_snapshot=str(args.snapshot),source_snapshot_sha256=digest,input_sha256=hashes,
             head_subset=list(range(args.heads)))
     else:
@@ -188,6 +190,40 @@ def main():
             raise AssertionError("FP16 original router differs from captured real H3 route; do not claim matched execution")
         del counts,ids,active
     record["route_checks"] = {}
+
+    # Include each backend's actual executor materialization, not the benchmark
+    # helper's one-time explicit-to-implicit conversion or a CPU round trip.
+    prefix_blocks=math.ceil(args.prefix/64)
+    capability=torch.cuda.get_device_capability()
+    def legacy_metadata():
+        if capability==(9,0):
+            ids,_,counts=executor.sm89_h3_materialize_route(
+                frozen.block_ids,frozen.nvfp4_counts,frozen.fp8_counts,frozen.fp16_counts,
+                query_block=64,prefix_blocks=prefix_blocks,prefix_int8=False)
+        else:
+            ids,_,_,counts=executor.sm120_h3_materialize_route(
+                frozen.block_ids,frozen.nvfp4_counts,frozen.fp8_counts,frozen.fp16_counts,
+                query_block_size=64,prefix_blocks=prefix_blocks,prefix_phase=2,
+                prefix_first=True,has_fp16=True)
+        return ids,counts
+
+    def native_metadata():
+        return native_sparse.lower_explicit_metadata(frozen.block_ids,frozen.fp16_counts,prefix_blocks)
+
+    if capability==(9,0):
+        from anemoi.layers.attention.mpa.backends.sm89_k64 import _load_k64_ops
+        legacy_op=_load_k64_ops().fp16_attention
+    else:
+        from anemoi.layers.attention.mpa.backends.sm120_q64 import _load_ops
+        legacy_op=_load_ops()
+
+    def legacy_with_metadata():
+        ids,counts=legacy_metadata()
+        args=(q,k,v,ids,counts,valid,scale)
+        return legacy_op(*args,prefix_blocks) if capability==(9,0) else legacy_op(*args)
+
+    def native_with_metadata():
+        return native(q,k,v,native_metadata(),valid,**kw)
 
     def check_route(*a, **kw):
         route = router(*a, **kw)
@@ -250,7 +286,15 @@ def main():
             del result
     record["backend_event_spans"] = alternating(backend_calls, args.repeats)
     record["attention_e2e"] = alternating(attention_calls, args.repeats)
-    record["kernel_only_video_queries"] = kernel_profiles(backend_calls, args.profile_repeats)
+    metadata_calls={"legacy_materialize":legacy_metadata,"cudnn_lower_explicit":native_metadata}
+    prepared_calls={"E0c":legacy_with_metadata,"native":native_with_metadata}
+    for name,call in prepared_calls.items():
+        output,lse=call()
+        record["sparse_sampled_fp32_reference"][name+"_with_dynamic_metadata"]=sampled_reference(q,k,v,metadata,valid,scale,output,lse)
+        del output,lse
+    record["metadata_preparation"]=alternating(metadata_calls,args.repeats)
+    record["frozen_with_required_metadata"]=alternating(prepared_calls,args.repeats)
+    record["kernel_only_video_queries"] = kernel_profiles(backend_calls, args.profile_repeats) if not args.skip_torch_profile else {}
     record["memory_by_scope"]={}
     for scope,calls in (("backend",raw),("attention",{g:attention_calls[g] for g in groups})):
         record["memory_by_scope"][scope]={}
@@ -262,11 +306,13 @@ def main():
                 incremental_peak_allocated_bytes=torch.cuda.max_memory_allocated()-baseline_bytes,
                 live_result_bytes=torch.cuda.memory_allocated()-baseline_bytes)
             del result
-    if args.profile_attention:
+    if args.profile_attention and not args.skip_torch_profile:
         record["attention_kernel_breakdown"] = kernel_profiles({g: attention_calls[g] for g in groups}, 1)
     record["boundaries"] = {
         "kernel_only_video_queries": "sum of actual GPU compute kernels in backend call, no packing/router/Prefix-query/assembly; Dense uses all valid KV",
         "backend_event_spans": "backend launch/scheduling span, not pure mainloop",
+        "metadata_preparation":"actual executor materialization from the frozen original logical Router output, including allocation",
+        "frozen_with_required_metadata":"actual per-call Metadata materialization plus backend; QKV and logical route already ready",
         "attention_e2e": "Dense entire original QKV attention; Sparse original packing/pooling/router/metadata/Prefix-query/assembly, synchronized current-stream event and host wall",
         "route_comparison": "all Sparse arms bitwise checked against same frozen route; raw calls reuse exact same route; E2E includes original recomputation",
         "quality": "small sampled FP32 references only, no generation claim",
@@ -274,7 +320,11 @@ def main():
     if args.nsys:
         torch.cuda.synchronize()
         torch.cuda.cudart().cudaProfilerStart()
-        for name, call in backend_calls.items():
+        capture_calls={**{f"frozen/{n}":c for n,c in backend_calls.items()},
+                       **{f"metadata/{n}":c for n,c in metadata_calls.items()},
+                       **{f"prepared/{n}":c for n,c in prepared_calls.items()},
+                       **{f"attention/{n}":attention_calls[n] for n in groups}}
+        for name, call in capture_calls.items():
             torch.cuda.nvtx.range_push(name)
             result = call()
             torch.cuda.nvtx.range_pop()
