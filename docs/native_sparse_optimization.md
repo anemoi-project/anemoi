@@ -227,3 +227,32 @@ the current phase implementation; merely changing them is not a real pipeline
 optimization. Any later change needs a distinct native launch and GPU oracle.
 H100/B200 remain physically untested. H3 generation, acceptance/replay counts,
 matched Dense quality and new-verifier-grid GPU admission remain separate gates.
+
+## Prepared, unverified SM100 FlashInfer adapter
+
+`backends/flashinfer_sm100.py` is an experimental standalone BF16 D128 MHA
+adapter for SM100/103 only. Hopper and SM120 raise before importing FlashInfer.
+It freezes original explicit IDs/counts/valid lengths, accepts rectangular Q/KV,
+uses only `backend="cute"`, passes no quantization scales, requires explicit
+Split-KV1..256 (never `auto`), and defaults to static scheduling. Natural LSE is
+optional. This is not a validated B200 kernel, installed environment or H3 path.
+
+Set `ANEMOI_FLASHINFER_SOURCE_ROOT` to an editable, clean FlashInfer checkout at
+`fc1894356579d013dbf47c0cb1bf8dee100014a9`. The lazy loader checks its Git commit,
+critical API/core/dispatch hashes and imported module path. Dependency installation,
+CUDA/CuTe compatibility, JIT compilation, graph capture, empty-row behavior and
+native kernel profiling still require actual SM100 hardware.
+
+Input BHSD-to-BSHD arguments are strided zero-copy views. Source audit found an
+important extra cost: this pinned BF16 API always copies native BHSD output into
+contiguous BSHD before returning. Restoring this adapter's contiguous BHSD adds
+another output copy. Both copies belong in Attention E2E, not kernel-only time;
+do not report this path as zero-copy or assume an `out=` buffer removes them.
+The current original H3 assembler also requires FP16 video output. Integrating
+this BF16 arm requires separately tested BF16 packing/output assembly, not an
+unrecorded cast to FP16. No such cast or algorithm/routing fallback is added.
+
+`tests/test_flashinfer_sm100_contracts.py` checks CPU-only field mapping, input
+view aliasing and rejection of other architectures/implicit FP16/automatic splits.
+Mocks bypass CUDA validation only in the mapping test; these tests do not prove
+native numerical correctness, performance, memory admission or device support.
