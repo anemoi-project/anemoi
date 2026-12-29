@@ -84,7 +84,7 @@ Torch, the system driver, or the CUDA toolkit.
 
 | Target | FP16 small output/LSE | Dynamic graph and two streams | Full H3 |
 |---|---|---|---|
-| H200 SM90 | Six Prefix cases FP16 and BF16 passed | Passed | Not run |
+| H200 SM90 | Six Prefix cases FP16 and BF16 passed | Passed | Relay 10-update E3 admission passed; full49/quality pending |
 | RTX5090 SM120 | Six Prefix cases passed | Passed | Not run |
 | H100 SM90 | Not run | Not run | Not run |
 | B200 SM100 | BF16 only; not run | Not run | Not run |
@@ -308,3 +308,45 @@ preflight without loading weights or running inference. These third-party
 imports can initialize the CUDA context; this is explicitly recorded and must
 not be described as a CPU-only check. This check also rejects Anemoi/Diffusers
 imports outside the frozen runtime pointers. Passing it is not GPU admission.
+
+The corrected E3 pilot `admission_E3_torch_flash_pilot_v5` completed10 updates:
+video/audio native-versus-wrapped full50-layer Dense outputs were bitwise equal;
+all20 five-layer verifier records passed branch isolation/RNG/next-input checks,
+with8 accepts and12 full-block Dense replays. Peak allocated memory was
+82.0287GiB. This uses the canonical **Relay** prompt, not Catch or Dynamic
+Attribute5. Its shared-load632.675-second denoise prefix is not a formal
+generation speedup or a completed49-update/fixed-tail result. E0c matching
+admission and full generation/quality comparisons remain separate gates.
+
+`--profile-native-call 2` records the warmed second actual cuDNN video-backend
+call through CUDA profiler start/stop. Launch with `launch_prepared_h3.py
+--experiment ... --nsys /path/to/nsys` to retain a bounded real-H3 native-kernel
+trace. This synchronizes the captured call; report such runs as profiling runs.
+The runner counts every strict cuDNN call and rejects a completed cuDNN arm
+that made none. The detached supervisor records launch occupancy, executed argv,
+PIDs and terminal exit status, and refuses to relaunch an existing run directory.
+
+## Rejected SM120 V-prefetch experiment
+
+The measured baseline uses the retained fused packing/Max preparation plus the
+original FP32 Mean, original router and legacy FP16 mainloop. A separately named
+native experiment gives V its own16KiB shared buffer and starts its asynchronous
+copy before QK MMA. Six FP32 Prefix references pass and both frozen-mainloop and
+complete production-shape outputs remain bitwise identical.
+
+This change regresses the production Shape. First run: frozen backend call
+82.1143→84.4672ms; complete attention122.2836→124.9486ms. Repeat:
+82.1420→84.5445ms and122.9485→125.1822ms. A bounded Nsight trace identifies the
+actual legacy mainloop at76.6900ms and the experimental mainloop at82.0960ms.
+Both use168 registers/thread with no compiler-reported spills; shared storage
+increases32→48KiB and estimated resident CTAs drop3→2. These are resource
+metadata and observed timings, not hardware-counter proof of a stall mechanism.
+
+The experiment is **rejected** and no production CUDA header or dispatch change
+is retained. `benchmarks/experiments/sm120_vprefetch.patch`, the separate native
+binding, builder and benchmark preserve the negative result for reproduction.
+The builder applies the patch only to an immutable copy inside a fresh build
+directory. It never patches or overwrites the installed Anemoi source/binary.
+Its event results measure backend calls; use the saved Nsight kernel spans for
+mainloop-only timing. This variant was not promoted or claimed as graph/stream
+validated. The previously validated SM120 preparation optimization remains.

@@ -1,0 +1,88 @@
+diff --git a/csrc/attention/cuda/sm120/q64_attention.cuh b/csrc/attention/cuda/sm120/q64_attention.cuh
+index 6663cb1..bafa6b0 100644
+--- a/csrc/attention/cuda/sm120/q64_attention.cuh
++++ b/csrc/attention/cuda/sm120/q64_attention.cuh
+@@ -56,6 +56,9 @@
+ #ifndef MPA_STORE_LSE
+ #define MPA_STORE_LSE 1
+ #endif
++#ifndef MPA_EXPERIMENTAL_FP16_V_PREFETCH
++#define MPA_EXPERIMENTAL_FP16_V_PREFETCH 0
++#endif
+ #define MPA_THREE_PHASE \
+   (MPA_LOW4_NVFP4 && (MPA_MIDDLE_MXFP8 || MPA_MIDDLE_INT8))
+ 
+@@ -1507,7 +1510,10 @@ void MPA_ATTENTION_LAUNCH_ENTRY(
+                    mpa::attention::kCtaK * (HeadDim / 32) + HeadDim * 2
+              : 0;
+   constexpr uint32_t high_smem_bytes =
+-      HasFp16 ? (mpa::attention::kCtaQ + mpa::attention::kCtaK) *
++      HasFp16 ? (mpa::attention::kCtaQ + mpa::attention::kCtaK +
++                 ((MPA_EXPERIMENTAL_FP16_V_PREFETCH && !HasFp8 &&
++                   mpa::attention::kCtaQ == 64 && HeadDim == 128)
++                      ? mpa::attention::kCtaK : 0)) *
+                     HeadDim * sizeof(half)
+               : 0;
+   constexpr uint32_t output_smem_bytes =
+diff --git a/csrc/attention/cuda/sm120/q64_attention_phase_composer.inl b/csrc/attention/cuda/sm120/q64_attention_phase_composer.inl
+index 289420f..8e51b5f 100644
+--- a/csrc/attention/cuda/sm120/q64_attention_phase_composer.inl
++++ b/csrc/attention/cuda/sm120/q64_attention_phase_composer.inl
+@@ -1034,6 +1034,10 @@
+     HalfQKVSmem<HeadDim> smem_q16(smem);
+     HalfQKVSmem<HeadDim> smem_kv16(
+         smem + kCtaQ * HeadDim * sizeof(half));
++    constexpr bool prefetch_fp16_v = MPA_EXPERIMENTAL_FP16_V_PREFETCH &&
++        !HasFp8 && kCtaQ == 64 && HeadDim == 128;
++    HalfQKVSmem<HeadDim> smem_v16(
++        smem + (kCtaQ + (prefetch_fp16_v ? kCtaK : 0)) * HeadDim * sizeof(half));
+ 
+     constexpr uint32_t half_line_lanes = 8;
+     constexpr uint32_t half_lines_per_warp = 4;
+@@ -1275,6 +1279,21 @@
+               SwizzleMode::k128B, HeadDim / kPackHalf, HasFp8>(
+               smem_kv16, rs_active, ro);
+         } else {
++          if constexpr (prefetch_fp16_v) {
++            // Distinct V storage permits cp.async to overlap the QK MMA.
++            const uint32_t v_load_row = absolute_stage * kCtaK +
++                kCtaK / num_warps * warp_id + lane_id / half_line_lanes;
++            half* v_lane = v16 + (fp16_kv_head_row * kv_len + v_load_row) * HeadDim +
++                (lane_id % half_line_lanes) * kPackHalf;
++            uint32_t v_smem_load = smem_v16.get_permuted_offset(
++                warp_id * half_lines_per_warp * kv_half_smem_iters_col +
++                lane_id / half_line_lanes, lane_id % half_line_lanes);
++            load_global_to_share<
++                half_line_lanes, half_lines_per_warp, half_smem_iters_row,
++                kv_half_smem_iters_col, SwizzleMode::k128B, HeadDim / kPackHalf, kCtaK>(
++                v_lane, v_smem_load, HeadDim, smem_v16, v_load_row, kv_len);
++            cp_async::commit_group();
++          }
+           float rs[num_tiles_q][num_tiles_k][8];
+           uint32_t q_offset = q_smem_mma;
+           uint32_t k_offset = kv_smem_mma;
+@@ -1308,6 +1327,7 @@
+ #endif
+           }
+ 
++          if constexpr (!prefetch_fp16_v) {
+           __syncthreads();
+           half* v_lane =
+               v16 + (fp16_kv_head_row * kv_len +
+@@ -1329,6 +1349,7 @@
+               HeadDim / kPackHalf, kCtaK>(
+               v_lane, v_smem_load, HeadDim, smem_kv16, v_load_row, kv_len);
+           cp_async::commit_group();
++          }
+ 
+           update_mdo<
+               num_tiles_q, num_tiles_k, num_tiles_v, false, false, false>(
+@@ -1341,7 +1362,7 @@
+           compute_fp16_sv_stage_tilewise<
+               0, num_tiles_q, num_tiles_k, num_tiles_v,
+               SwizzleMode::k128B, HeadDim / kPackHalf>(
+-              smem_kv16, rs, ro);
++              smem_v16, rs, ro);
+         }
+         __syncthreads();
+       }
