@@ -40,3 +40,26 @@ Conclusion: no currently public branch inspected can be identified as the named
 H100 reproducible-benchmark version. Do not replace the optimization baseline or
 claim an H100 kernel audit from these lookalikes. A deleted/private/detached fork
 outside the exposed network remains possible and is not ruled out by this search.
+
+## Static Hopper admission verdict
+
+The user clarified that the candidate must run directly on H100 or H200, and
+requested a static admission check rather than a GPU trial. For fixed snapshot
+`65fd861`, the relevant code is decisive:
+
+- `anemoi/layers/attention/mpa/executor.py:1249,1275,1295` dispatches only
+  `(12,0)` and `(8,9)`, otherwise raising `Anemoi attention requires SM89 or SM120`.
+- `anemoi/models/minimax_h3/mpa_attention.py:554,575,606` has the same two-device
+  native-MPA gate, with an error on other capabilities.
+- `csrc/attention/cuda/common/execution_device.cuh:7` returns true only for
+  major/minor8/9 or12/0. Hopper9/0 is excluded in C++ as well.
+- `setup.py` selects8.9 by default, or12.0a for the SM120 component. An explicit
+  compiler target override would not remove the Python/C++ runtime gates.
+
+Thus the unmodified native DraftAttention2/H3 Sparse path in this snapshot does
+not directly admit H100/H200. This is a source-level rejection, not an observed
+GPU failure or a claim that unrelated Dense backends cannot run on Hopper.
+No GPU test was launched for this question. The exact file bytes were recovered
+from local Git blobs and verified against the previously fetched fixed-commit
+GitHub tree; hashes, source excerpts and paths are recorded in
+`optimization/evidence/source_refs/orange_ape_static_sm_admission.json`.
