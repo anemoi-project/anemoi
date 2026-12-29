@@ -307,12 +307,14 @@ class H3MPAConfig:
                 return tuple(map(float, (nvfp4, int8, mxfp8, fp16)))
         return result
 
-    def sm89_precision(self, layer: int) -> tuple[float, float]:
+    def sm89_precision(self, layer: int, *, allow_pure_fp16: bool = False) -> tuple[float, float]:
         """Resolve the SM89 INT8/FP16 pair from portable or legacy fields."""
 
         if self.fp8_ratio > 0.0:
             return float(self.fp8_ratio), float(self.fp16_ratio)
         nvfp4, int8, mxfp8, fp16 = self.precision(layer)
+        if allow_pure_fp16 and (nvfp4, int8, mxfp8, fp16) == (0.0, 0.0, 0.0, 1.0):
+            return 0.0, 1.0
         if nvfp4 != 0.0 or mxfp8 != 0.0 or int8 <= 0.0:
             raise RuntimeError(
                 "SM89 supports the portable INT8/FP16 phase pair only; "
@@ -551,10 +553,11 @@ class H3MPAAttention:
             ).squeeze(0)
         draftmap_proxy = self.config.draftmap(layer)
         capability = _device_capability(q_full)
-        if capability == (8, 9):
+        if capability in ((8, 9), (9, 0)):
             if draftmap_proxy != "mean":
                 raise RuntimeError("K-tail DraftMap is available only on SM120 Q64")
-            retained_int8, retained_fp16 = self.config.sm89_precision(layer)
+            retained_int8, retained_fp16 = self.config.sm89_precision(
+                layer, allow_pure_fp16=capability == (9, 0))
             output = sm89_ragged_h3_attention(
                 q_full,
                 k_full,

@@ -33,6 +33,24 @@ PENDING = {query_block: set(LEGAL) - accepted for query_block, accepted in ACCEP
 
 
 class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
+    def test_legacy_wrapper_admits_sm90_with_original_fp16_contract(self) -> None:
+        attention = H3MPAAttention(H3MPAConfig(
+            video_shape=(1, 1, 128), prefix_tokens=65,
+            prefix_kv_precision="fp16", prefix_query_precision="fp16",
+            int8_ratio=0.0, fp16_ratio=1.0, smooth_k=True,
+        ))
+        self.assertIsNone(attention._public_configs)
+        q = torch.zeros((193, 1, 128), dtype=torch.float16)
+        with (
+            patch.object(attention, "_validate_qkv"),
+            patch.object(adapter, "_device_capability", return_value=(9, 0)),
+            patch.object(adapter, "sm89_ragged_h3_attention", return_value=q.unsqueeze(0)) as operation,
+        ):
+            self.assertTrue(torch.equal(attention.mpa(q, q, q, layer=0), q))
+        self.assertEqual(operation.call_args.kwargs["retained_int8_ratio"], 0.0)
+        self.assertEqual(operation.call_args.kwargs["retained_fp16_ratio"], 1.0)
+        self.assertEqual(operation.call_args.kwargs["prefix_kv_precision"], "fp16")
+
     def test_q128_audited_cells_are_a_superset_of_q64(self) -> None:
         self.assertGreaterEqual(ACCEPTED[128], ACCEPTED[64])
 
@@ -501,9 +519,9 @@ class MiniMaxH3PhaseDispatchTests(unittest.TestCase):
         self.assertEqual(source.count("sm89_h3_materialize_route("), 1)
         self.assertIn("prepared_operands=prepared_operands", source)
         self.assertIn("prefix_int8=prefix_kv_int8", source)
-        self.assertIn("active_int8=ratios[0] > 0.0 or prefix_kv_int8", source)
+        self.assertIn("active_int8=ratios[0] > 0.0 or (prefix_tokens > 0 and prefix_kv_int8)", source)
         self.assertIn("fp16_prefix_blocks=0 if prefix_kv_int8 else prefix_blocks", source)
-        self.assertIn("active_fp16=ratios[1] > 0.0 or not prefix_kv_int8", source)
+        self.assertIn("active_fp16=ratios[1] > 0.0 or (prefix_tokens > 0 and not prefix_kv_int8)", source)
         self.assertIn(
             "if prefix_tokens:\n        prefix_stream.wait_stream(current_stream)", source
         )

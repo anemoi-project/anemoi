@@ -93,6 +93,11 @@ if [[ "${candidate}" == "mpa-ragged2d-mixed" && "${single_process}" == "0" ]]; t
     export MPA_BUILD_COMPONENTS="${MPA_BUILD_COMPONENTS:-sm89,sm120_q64}"
     build_revision="$(git -C "${repo_root}" rev-parse --short=12 HEAD 2>/dev/null || printf source)"
     export MPA_BUILD_ROOT="${MPA_BUILD_ROOT:-${TMPDIR}/anemoi-mpa-build-sm120-${UID}-${build_revision}}"
+  elif "${python_bin}" -c 'import torch; raise SystemExit(torch.cuda.get_device_capability(0) != (9, 0))'; then
+    export MPA_BUILD_COMPONENTS="${MPA_BUILD_COMPONENTS:-sm90}"
+    export MPA_CUDA_ARCH_LIST="${MPA_CUDA_ARCH_LIST:-9.0}"
+    build_revision="$(git -C "${repo_root}" rev-parse --short=12 HEAD 2>/dev/null || printf source)"
+    export MPA_BUILD_ROOT="${MPA_BUILD_ROOT:-${TMPDIR}/anemoi-mpa-build-sm90-${UID}-${build_revision}}"
   fi
   "${repo_root}/scripts/build_attention_cuda.sh"
 fi
@@ -164,8 +169,8 @@ import os
 import torch
 count = int(os.environ["ANEMOI_SELECTED_GPUS"])
 capabilities = [torch.cuda.get_device_capability(index) for index in range(count)]
-if any(capability not in ((8, 9), (12, 0)) for capability in capabilities):
-    raise SystemExit(f"MPA requires SM89 or SM120 GPUs, got {capabilities}")
+if any(capability not in ((8, 9), (9, 0), (12, 0)) for capability in capabilities):
+    raise SystemExit(f"MPA requires SM89, SM90 or SM120 GPUs, got {capabilities}")
 if len(set(capabilities)) != 1:
     raise SystemExit(f"MPA requires homogeneous GPU capabilities, got {capabilities}")
 '

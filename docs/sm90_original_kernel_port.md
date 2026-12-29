@@ -7,6 +7,8 @@ TMA/WGMMA/FA3 implementation. Router, packing/pooling and output assembly
 are unchanged. The earlier H200 patches already admitted SM90 at the common
 device gates; the new extension gives the layout port its own build, operator
 namespace and identifiable GPU kernel names.
+The original H3 wrapper and shell launcher's remaining SM89/SM120-only gates
+are also extended to SM90; the launcher selects SM90 compilation when run there.
 
 Both variants use a 128B-aligned base and the original 128B XOR swizzle,
 compatible with the original fragment consumers on Hopper's 32 four-byte banks.
