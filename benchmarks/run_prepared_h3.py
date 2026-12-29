@@ -20,7 +20,7 @@ def write_status(output, record):
     (output / "native_run_status.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
-def check_dependencies(output, pointers):
+def check_dependencies(output, pointers, config):
     """Exercise the real lazy imports before allocating the 66-GB model."""
     record = {"status": "CHECKING_IMPORTS_WITHOUT_MODEL", "cuda_initialized_before": torch.cuda.is_initialized()}
     try:
@@ -38,6 +38,22 @@ def check_dependencies(output, pointers):
             path = Path(importlib.import_module(name).__file__).resolve(strict=True)
             if not path.is_relative_to(Path(pointers[pointer]).resolve(strict=True)):
                 raise RuntimeError(f"{name} imported outside the frozen runtime: {path}")
+        model_root = Path(config["checkpoint"]).resolve(strict=True)
+        if Path(os.environ.get("H3_MODEL_ROOT", "")).resolve() != model_root:
+            raise RuntimeError("H3_MODEL_ROOT must match the canonical checkpoint")
+        # Exercise the scheduler-only construction that used to fail after all
+        # transformer weights were loaded. Never load transformer/VAE/encoder weights.
+        module = importlib.import_module("diffusers.modular_pipelines.minimax_h3.modular_blocks_minimax_h3")
+        blocks = module.MiniMaxH3Blocks()
+        for name in ("text_encoder", "vae_encoder", "decode"):
+            blocks.sub_blocks.pop(name)
+        pipe = blocks.init_pipeline(str(model_root))
+        runtime = importlib.import_module("anemoi.models.minimax_h3.runtime")
+        runtime._load_local_components(pipe, ["scheduler", "audio_scheduler"])
+        record["scheduler_classes"] = {name: type(getattr(pipe, name)).__name__
+                                       for name in ("scheduler", "audio_scheduler")}
+        record["model_root"] = str(model_root)
+        del pipe, blocks
         record.update(status="IMPORT_PASS_NO_MODEL_NOT_GPU_ADMITTED", modules=modules,
                       versions={name: importlib.metadata.version(name) for name in
                                 ("transformers", "tokenizers", "huggingface-hub", "torch", "torchvision")})
@@ -81,11 +97,11 @@ def main():
             raise RuntimeError(f"native binary changed: {name}")
     pointers = json.loads((output / "runtime_paths.json").read_text())
     sys.path[:0] = [str(source), pointers["anemoi_pythonpath"], pointers["diffusers_pythonpath"]]
-    dependency_record = check_dependencies(output, pointers)
+    config = json.loads((source / "experiment_config.json").read_text())
+    dependency_record = check_dependencies(output, pointers, config)
     if args.check_dependencies_only:
         print(json.dumps(dependency_record, indent=2))
         return
-    config = json.loads((source / "experiment_config.json").read_text())
     checkpoint_index = Path(config["checkpoint"]) / "transformer/diffusion_pytorch_model.safetensors.index.json"
     weights_bytes = json.loads(checkpoint_index.read_text())["metadata"]["total_size"]
     free_bytes, total_bytes = torch.cuda.mem_get_info()

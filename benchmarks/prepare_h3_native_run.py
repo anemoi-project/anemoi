@@ -67,6 +67,7 @@ def main():
         "CUDA_VISIBLE_DEVICES": str(args.device),
         "ANEMOI_SPARSE_BACKEND": args.backend,
         "ANEMOI_FP16_PREPARATION": args.preparation,
+        "H3_MODEL_ROOT": configuration["checkpoint"],
     }
     if "CUDA_TOOLKIT_PATH" in os.environ:
         environment["CUDA_TOOLKIT_PATH"] = os.environ["CUDA_TOOLKIT_PATH"]

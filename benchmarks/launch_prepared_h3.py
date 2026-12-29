@@ -1,0 +1,58 @@
+"""Detached supervisor for one prepared H3 run; never replaces an existing run."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--experiment", type=Path, required=True)
+    parser.add_argument("--supervise", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    output = args.experiment.resolve(strict=True)
+    launch = json.loads((output / "native_launch.json").read_text())
+    if not args.supervise:
+        # Exclusive creation prevents two invocations from launching the same run.
+        with (output / "native_launch_claim.json").open("x") as claim:
+            json.dump({"request_pid": os.getpid(), "time_unix": time.time()}, claim)
+        with (output / "supervisor.log").open("x") as log:
+            child = subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "--experiment", str(output), "--supervise"],
+                cwd=output, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        print(json.dumps({"supervisor_pid": child.pid, "experiment": str(output)}))
+        return
+    code = None
+    result = {}
+    try:
+        occupancy = subprocess.check_output([
+            "nvidia-smi", "--query-gpu=index,name,memory.free,utilization.gpu", "--format=csv,noheader",
+        ], text=True)
+        (output / "gpu_occupancy_before_launch.txt").write_text(occupancy)
+        (output / "launcher.json").write_text(json.dumps({
+            "supervisor_pid": os.getpid(), "started_unix": time.time(), "experiment": str(output),
+            "scope": "shared-load exploration; formal speedup requires uncontended repetition",
+        }, indent=2) + "\n")
+        env = os.environ.copy()
+        env.update(launch["env"])
+        with (output / "model_run.log").open("x") as log:
+            child = subprocess.Popen(launch["argv"], env=env, stdout=log, stderr=subprocess.STDOUT, cwd=output)
+            (output / "worker_launcher.json").write_text(json.dumps({"torchrun_pid": child.pid}) + "\n")
+            code = child.wait()
+    except BaseException as error:
+        result.update(error_type=type(error).__name__, error=str(error))
+        raise
+    finally:
+        result.update(returncode=code, finished_unix=time.time())
+        (output / "native_exit.json").write_text(json.dumps(result, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
