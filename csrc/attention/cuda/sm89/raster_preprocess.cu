@@ -713,7 +713,7 @@ __global__ void prepare_h3_sm89_qk_single_load_kernel(
               : prefix_blocks * 64 + logical_block * QueryBlock + token);
     const auto offset=(head_batch * output_tokens + natural_row) * HeadDim + channel;
     if constexpr (std::is_same_v<PackedT,half>) packed[offset]=narrowed;
-    else packed[offset]=__float2bfloat16_rn(float(original));
+    else packed[offset]=__float2bfloat16_rn(load_float_scalar(&original,0));
 
     const float value = __half2float(narrowed);
     if (!is_prefix_key && valid) {
@@ -1012,7 +1012,7 @@ __global__ void prepare_h3_sm89_v_single_load_kernel(
     const int64_t output_token = physical_stage * 64 + token;
     const auto offset=(head_batch * key_physical_tokens + output_token) * HeadDim + channel;
     if constexpr (std::is_same_v<PackedT,half>) packed_v[offset]=narrowed;
-    else packed_v[offset]=__float2bfloat16_rn(float(original));
+    else packed_v[offset]=__float2bfloat16_rn(load_float_scalar(&original,0));
     if constexpr (CollectAmax) {
       amax = fmaxf(amax, fabsf(__half2float(narrowed)));
     }
