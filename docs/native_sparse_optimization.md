@@ -1,5 +1,13 @@
 # Native sparse attention optimization
 
+## Current Hopper release profile
+
+SM90 BF16 Q64 defaults to the optimized cuDNN Sparse path, with the validated
+vector preparation, exact warp-pack Router and FA4 Dense Prefix. Installation,
+dispatch, measured results and outstanding model/hardware acceptance are in
+[hopper_cudnn.md](hopper_cudnn.md). Owned Hopper kernels below remain explicit
+experiments. Historical measurements below are not current generation claims.
+
 ## Acceptance metric and current matched evidence
 
 The primary objective is `S_H200 >= S_5090`, where each S is that device's

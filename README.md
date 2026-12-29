@@ -9,6 +9,13 @@ Currently, Anemoi supports adaptive compact ragged 2-D routing and native
 Mixed-Precision Attention (MPA) on SM89 and SM120. The executable model family
 is MiniMax-H3 on RTX 4090 and RTX 5090 GPUs.
 
+This optimization branch also provides a **Hopper SM90 BF16 Q64** default:
+vectorized DraftAttention2 preparation, the unchanged Global Top-K Router,
+FA4 Dense Prefix, cuDNN BSA and BF16 assembly. The RTX5090 path stays native
+Anemoi. See [Hopper installation, configuration and validation](docs/hopper_cudnn.md).
+H200 is validated; H100 final hardware acceptance and complete-generation
+quality/performance validation remain separately tracked.
+
 ## Attention API
 
 Replace a BSHD attention call with the stable public entry point when the
@@ -37,10 +44,11 @@ output = anemoi_attention(
 | GPU | Query block | Stable retained-block precision cells | Layout |
 | --- | --- | --- | --- |
 | SM89 / RTX 4090 | Q64/Q128 | INT8; FP16; ordered INT8 + FP16 | visual-only; packed prefix + video |
+| SM90 / Hopper optimization branch | Q64 | BF16 model/packed operands, original FP16 Router pools, cuDNN BSA | visual-only; packed prefix + video |
 | SM120 / RTX 5090 | Q64 | every non-empty combination of NVFP4, INT8, and FP16 | visual-only; packed prefix + video |
 | SM120 / RTX 5090 | Q128 | every non-empty combination of NVFP4, INT8, and FP16 | visual-only; packed prefix + video |
 
-Both architectures support head dimensions 64 and 128. On SM120, Q128
+These architectures support head dimensions 64 and 128. On SM120, Q128
 includes every stable Q64 precision cell. Generic NVFP4 uses
 unity Q/K/V global scales by default and accepts an optional
 `NVFP4Calibration`; the MiniMax-H3 adapter supplies its own calibrated

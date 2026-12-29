@@ -1,0 +1,469 @@
+{
+  "scope": "H200 actual H3 captured-input Attention validation, not complete generation/H100 acceptance",
+  "runtime_commit": "df66c8852b9c5631e2eb8c9ec09c781117e7ccd2",
+  "precision_note": "B0 consumes BF16 model inputs but packs/executes FP16 internally. C1/cuDNN BF16 groups keep BF16 operands. Do not call their ratio pure same-arithmetic kernel optimization.",
+  "query_shape": [
+    1,
+    109271,
+    56,
+    128
+  ],
+  "source_snapshot_sha256": "cf9df966aedb5aa48e1a0d719f6cb07b2612cc25a449d69f230f2a2225e478b0",
+  "same_route_checks": {
+    "B0_bf16_input_fp16_inner": true,
+    "C1_bf16_uniform_overlap_prefetch_vector_prepare_fa4_prefix_warp_pack_router": true,
+    "Final_cuDNN": true
+  },
+  "sample_count": 31,
+  "attention_e2e": {
+    "B0_bf16_input_fp16_inner": {
+      "median_event_span_ms": 122.31657409667969,
+      "min_event_span_ms": 116.89081573486328,
+      "max_event_span_ms": 126.49932861328125
+    },
+    "C1_bf16_uniform_overlap_prefetch_vector_prepare_fa4_prefix_warp_pack_router": {
+      "median_event_span_ms": 66.00867462158203,
+      "min_event_span_ms": 63.344032287597656,
+      "max_event_span_ms": 74.57926177978516
+    },
+    "Final_cuDNN": {
+      "median_event_span_ms": 64.45452880859375,
+      "min_event_span_ms": 62.0043830871582,
+      "max_event_span_ms": 87.34371185302734
+    },
+    "Dense_BF16_torch_flash": {
+      "median_event_span_ms": 1044.3377685546875,
+      "min_event_span_ms": 1032.5347900390625,
+      "max_event_span_ms": 1052.81640625
+    },
+    "Dense_BF16_torch_cudnn": {
+      "median_event_span_ms": 679.1223754882812,
+      "min_event_span_ms": 653.8302612304688,
+      "max_event_span_ms": 693.8973999023438
+    },
+    "Dense_BF16_fa4_sm90": {
+      "median_event_span_ms": 567.0238037109375,
+      "min_event_span_ms": 559.3705444335938,
+      "max_event_span_ms": 574.3209838867188
+    }
+  },
+  "dense_denominator": "Dense_BF16_fa4_sm90",
+  "bf16_same_card_attention_speedups": {
+    "C1_bf16_uniform_overlap_prefetch_vector_prepare_fa4_prefix_warp_pack_router": 8.590140719558468,
+    "Final_cuDNN": 8.797268620096343
+  },
+  "first_call_including_jit": {
+    "B0_bf16_input_fp16_inner": {
+      "event_span_ms": 2838.943115234375,
+      "wall_ms": 2839.15246790275
+    },
+    "C1_bf16_uniform_overlap_prefetch_vector_prepare_fa4_prefix_warp_pack_router": {
+      "event_span_ms": 2019.530517578125,
+      "wall_ms": 2019.5975140668452
+    },
+    "Final_cuDNN": {
+      "event_span_ms": 2041.543701171875,
+      "wall_ms": 2041.6247779503465
+    },
+    "Dense_BF16_torch_flash": {
+      "event_span_ms": 1026.104248046875,
+      "wall_ms": 1026.2021929956973
+    },
+    "Dense_BF16_torch_cudnn": {
+      "event_span_ms": 1108.86083984375,
+      "wall_ms": 1108.9629279449582
+    },
+    "Dense_BF16_fa4_sm90": {
+      "event_span_ms": 561.9173583984375,
+      "wall_ms": 561.9979617185891
+    }
+  },
+  "default_profile_correctness": {
+    "mathematical_cases": 12,
+    "graph": {
+      "output_equal": true,
+      "route_equal": true,
+      "route_changed": true
+    },
+    "streams": {
+      "first_equal": true,
+      "second_equal": true,
+      "outputs_distinct": true
+    },
+    "actual_cudnn_calls": 21,
+    "no_owned_native_library_loaded": true
+  },
+  "sm120_auto_legacy": {
+    "gpu": "NVIDIA GeForce RTX 5090",
+    "cases": [
+      {
+        "dtype": "torch.float16",
+        "prefix": 0,
+        "bitwise_equal": true
+      },
+      {
+        "dtype": "torch.float16",
+        "prefix": 65,
+        "bitwise_equal": true
+      },
+      {
+        "dtype": "torch.float16",
+        "prefix": 1415,
+        "bitwise_equal": true
+      },
+      {
+        "dtype": "torch.bfloat16",
+        "prefix": 0,
+        "bitwise_equal": true
+      },
+      {
+        "dtype": "torch.bfloat16",
+        "prefix": 65,
+        "bitwise_equal": true
+      },
+      {
+        "dtype": "torch.bfloat16",
+        "prefix": 1415,
+        "bitwise_equal": true
+      }
+    ],
+    "unexpected_cudnn_calls": 0,
+    "extensions": {
+      "_cuda_attention.cpython-312-x86_64-linux-gnu.so": "7422fcf1d03bb9d7c03521f1409e6cf32be001510ee359723724955a505f0a8a",
+      "_cuda_sm120_q64.cpython-312-x86_64-linux-gnu.so": "4dc05b56585739d5e0eca5ee58ea5dad2bcfc4d938376160ffdb2e8fec16a7fc"
+    }
+  },
+  "normal_run_occupancy_before": {
+    "gpus": "0, GPU-12f0a3fb-1f94-b159-876f-7c02b2801288, NVIDIA H200 NVL, 0 %, 17 MiB, 143153 MiB, 345 MHz, 70.35 W\n1, GPU-44e85af6-5398-5b92-a65d-5806c2481489, NVIDIA H200 NVL, 100 %, 131787 MiB, 11383 MiB, 1785 MHz, 431.22 W",
+    "compute_processes": "GPU-44e85af6-5398-5b92-a65d-5806c2481489, 178826, VLLM::EngineCore, 131764 MiB"
+  },
+  "normal_run_occupancy_after": {
+    "gpus": "0, GPU-12f0a3fb-1f94-b159-876f-7c02b2801288, NVIDIA H200 NVL, 100 %, 15343 MiB, 127827 MiB, 1395 MHz, 575.18 W\n1, GPU-44e85af6-5398-5b92-a65d-5806c2481489, NVIDIA H200 NVL, 0 %, 131787 MiB, 11383 MiB, 1785 MHz, 98.89 W",
+    "compute_processes": "GPU-12f0a3fb-1f94-b159-876f-7c02b2801288, 1121818, env/bin/python, 15320 MiB\nGPU-44e85af6-5398-5b92-a65d-5806c2481489, 178826, VLLM::EngineCore, 131764 MiB"
+  },
+  "instrumented_timeline_summary": {
+    "B0_bf16_input_fp16_inner": {
+      "samples": 1,
+      "gpu_kernel_envelope_median_ms": 116.504222,
+      "phases": {
+        "assembly": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 1.891192,
+          "kernel_union_ms": 1.891192,
+          "activity_union_ms": 1.891192,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 114.61303,
+          "end_ms": 116.504222
+        },
+        "dense_prefix": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 17.205689,
+          "kernel_union_ms": 17.205689,
+          "activity_union_ms": 17.205689,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 0.0,
+          "end_ms": 17.205689
+        },
+        "draft_map": {
+          "kernel_count": 3,
+          "kernel_sum_ms": 0.995181,
+          "kernel_union_ms": 0.995181,
+          "activity_union_ms": 0.997069,
+          "memory_operation_count": 2,
+          "memory_operation_bytes": 8,
+          "memory_operation_sum_ms": 0.001888,
+          "start_ms": 19.102545,
+          "end_ms": 20.105566
+        },
+        "implicit_lut": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 0.218147,
+          "kernel_union_ms": 0.218147,
+          "activity_union_ms": 0.218147,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 27.591132,
+          "end_ms": 27.809279
+        },
+        "pack_pool": {
+          "kernel_count": 2,
+          "kernel_sum_ms": 7.496159,
+          "kernel_union_ms": 7.496159,
+          "activity_union_ms": 7.496159,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 11.588882,
+          "end_ms": 19.086481
+        },
+        "router": {
+          "kernel_count": 8,
+          "kernel_sum_ms": 7.438173,
+          "kernel_union_ms": 7.438173,
+          "activity_union_ms": 7.457758,
+          "memory_operation_count": 5,
+          "memory_operation_bytes": 57093132,
+          "memory_operation_sum_ms": 0.019585,
+          "start_ms": 20.109918,
+          "end_ms": 27.587004
+        },
+        "sparse_backend": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 86.795527,
+          "kernel_union_ms": 86.795527,
+          "activity_union_ms": 86.795527,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 27.813375,
+          "end_ms": 114.608902
+        },
+        "unscoped": {
+          "kernel_count": 5,
+          "kernel_sum_ms": 0.005888,
+          "kernel_union_ms": 0.005888,
+          "activity_union_ms": 0.005888,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 19.089233,
+          "end_ms": 19.100081
+        }
+      },
+      "prefix_kernel_overlap_median_ms": {
+        "assembly": 0.0,
+        "draft_map": 0.0,
+        "implicit_lut": 0.0,
+        "pack_pool": 5.616807,
+        "router": 0.0,
+        "sparse_backend": 0.0,
+        "unscoped": 0.0
+      }
+    },
+    "C1_bf16_uniform_overlap_prefetch_vector_prepare_fa4_prefix_warp_pack_router": {
+      "samples": 1,
+      "gpu_kernel_envelope_median_ms": 64.070312,
+      "phases": {
+        "assembly": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 2.099642,
+          "kernel_union_ms": 2.099642,
+          "activity_union_ms": 2.099642,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 61.97067,
+          "end_ms": 64.070312
+        },
+        "dense_prefix": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 8.148295,
+          "kernel_union_ms": 8.148295,
+          "activity_union_ms": 8.148295,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 0.0,
+          "end_ms": 8.148295
+        },
+        "draft_map": {
+          "kernel_count": 3,
+          "kernel_sum_ms": 0.997773,
+          "kernel_union_ms": 0.997773,
+          "activity_union_ms": 0.999533,
+          "memory_operation_count": 2,
+          "memory_operation_bytes": 8,
+          "memory_operation_sum_ms": 0.00176,
+          "start_ms": 9.51084,
+          "end_ms": 10.517829
+        },
+        "implicit_lut": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 0.219299,
+          "kernel_union_ms": 0.219299,
+          "activity_union_ms": 0.219299,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 15.144671,
+          "end_ms": 15.36397
+        },
+        "pack_pool": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 2.820708,
+          "kernel_union_ms": 2.820708,
+          "activity_union_ms": 2.820708,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 6.673748,
+          "end_ms": 9.494456
+        },
+        "router": {
+          "kernel_count": 8,
+          "kernel_sum_ms": 4.539034,
+          "kernel_union_ms": 4.539034,
+          "activity_union_ms": 4.598266,
+          "memory_operation_count": 6,
+          "memory_operation_bytes": 221225996,
+          "memory_operation_sum_ms": 0.059232,
+          "start_ms": 10.522085,
+          "end_ms": 15.140639
+        },
+        "sparse_backend": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 46.598476,
+          "kernel_union_ms": 46.598476,
+          "activity_union_ms": 46.598476,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 15.368034,
+          "end_ms": 61.96651
+        },
+        "unscoped": {
+          "kernel_count": 5,
+          "kernel_sum_ms": 0.006112,
+          "kernel_union_ms": 0.006112,
+          "activity_union_ms": 0.006112,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 9.497368,
+          "end_ms": 9.508216
+        }
+      },
+      "prefix_kernel_overlap_median_ms": {
+        "assembly": 0.0,
+        "draft_map": 0.0,
+        "implicit_lut": 0.0,
+        "pack_pool": 1.474547,
+        "router": 0.0,
+        "sparse_backend": 0.0,
+        "unscoped": 0.0
+      }
+    },
+    "Final_cuDNN": {
+      "samples": 1,
+      "gpu_kernel_envelope_median_ms": 64.568911,
+      "phases": {
+        "assembly": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 2.302781,
+          "kernel_union_ms": 2.302781,
+          "activity_union_ms": 2.302781,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 62.26613,
+          "end_ms": 64.568911
+        },
+        "dense_prefix": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 8.749326,
+          "kernel_union_ms": 8.749326,
+          "activity_union_ms": 8.749326,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 2.898789,
+          "end_ms": 11.648115
+        },
+        "draft_map": {
+          "kernel_count": 3,
+          "kernel_sum_ms": 1.244624,
+          "kernel_union_ms": 1.244624,
+          "activity_union_ms": 1.246352,
+          "memory_operation_count": 2,
+          "memory_operation_bytes": 8,
+          "memory_operation_sum_ms": 0.001728,
+          "start_ms": 10.204129,
+          "end_ms": 11.458673
+        },
+        "explicit_metadata": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 0.071937,
+          "kernel_union_ms": 0.071937,
+          "activity_union_ms": 0.071937,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 16.555153,
+          "end_ms": 16.62709
+        },
+        "pack_pool": {
+          "kernel_count": 1,
+          "kernel_sum_ms": 2.912997,
+          "kernel_union_ms": 2.912997,
+          "activity_union_ms": 2.912997,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 0.0,
+          "end_ms": 2.912997
+        },
+        "router": {
+          "kernel_count": 8,
+          "kernel_sum_ms": 5.007167,
+          "kernel_union_ms": 5.007167,
+          "activity_union_ms": 5.067744,
+          "memory_operation_count": 6,
+          "memory_operation_bytes": 221225996,
+          "memory_operation_sum_ms": 0.060577,
+          "start_ms": 11.462897,
+          "end_ms": 16.551217
+        },
+        "sparse_backend": {
+          "kernel_count": 5,
+          "kernel_sum_ms": 45.618623,
+          "kernel_union_ms": 45.618623,
+          "activity_union_ms": 45.621727,
+          "memory_operation_count": 2,
+          "memory_operation_bytes": 766976,
+          "memory_operation_sum_ms": 0.003104,
+          "start_ms": 16.631154,
+          "end_ms": 62.261937
+        },
+        "unscoped": {
+          "kernel_count": 5,
+          "kernel_sum_ms": 0.009376,
+          "kernel_union_ms": 0.009376,
+          "activity_union_ms": 0.009376,
+          "memory_operation_count": 0,
+          "memory_operation_bytes": 0,
+          "memory_operation_sum_ms": 0.0,
+          "start_ms": 10.187041,
+          "end_ms": 10.201185
+        }
+      },
+      "prefix_kernel_overlap_median_ms": {
+        "assembly": 0.0,
+        "draft_map": 1.244624,
+        "explicit_metadata": 0.0,
+        "pack_pool": 0.014208,
+        "router": 0.185218,
+        "sparse_backend": 0.0,
+        "unscoped": 0.009376
+      }
+    }
+  },
+  "evidence_sha256": {
+    "h200/final_attention_timeline.json": "07062318156c64445ec536bfa4b5dffe2deda27084dedc24d09dc88a9cdfa8f6",
+    "h200/real_attention_v2.json": "6686def7ff9226d53bb7af93f89c872c14abe840cbc66ae959a67b19d2cb8d54",
+    "h200/release_gpu_gate.json": "bc49e9284369900354224d8bda1ec318bb9944883769218b0126918c31cf3e48",
+    "sm120/release_sm120_auto_gate.json": "ea15874849de44199cf137c788fbc70a11033ed289f95816f8b72744e9dad7b2"
+  },
+  "full_h3": "49-update canonical Relay cuDNN run complete (1950 actual calls); matched Dense running; decoding/GPU quality pending",
+  "unvalidated": [
+    "H100 hardware",
+    "SM100 hardware",
+    "completed full49-update generation speedup and media quality",
+    "same-precision BF16 5090/H200 speedup comparison"
+  ],
+  "runtime_identity_guard": "af51eb0 final guard/config identity CPU probe passes; runtime mathematical path unchanged from measured commit"
+}
