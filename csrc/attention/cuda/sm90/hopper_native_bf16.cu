@@ -41,7 +41,17 @@ __device__ void empty_output(const Globals<D>& g, int b, int h, int qrow, int la
   for (int i=lane; i<64; i+=threads) g.lse[base + i] = -CUDART_INF_F;
 }
 
-template<int D, int Stages, int ProducerWarps, int InlineCtas=3>
+template<int D>
+__device__ void sparse_window_entry(const Globals<D>& g, int row, int b, int iteration,
+                                   int count, int& id, int& valid) {
+  id=0; valid=0;
+  if (iteration<count) {
+    id=block_id(g,row,iteration);
+    valid=g.valid[b*g.kvblocks+id];
+  }
+}
+
+template<int D, int Stages, int ProducerWarps, int InlineCtas=3, bool IndexPrefetch=false>
 __global__ __launch_bounds__(ProducerWarps == 0 ? 128 : (ProducerWarps == 1 ? 160 : 256), ProducerWarps == 0 ? InlineCtas : (ProducerWarps == 1 ? 2 : 1))
 void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
 #if defined(__CUDA_ARCH_FEAT_SM90_ALL)
@@ -125,11 +135,31 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
   bool any_valid = false;
   const float scale2 = g.scale * 1.4426950408889634f;
   wait(q_ready,0);
+  int window_id=0, following_id=0, window_valid=0, following_valid=0;
+  if constexpr (IndexPrefetch) {
+    // Every lane owns one entry of two 32-element windows. All lanes perform
+    // the shuffles, including those that do not issue a TMA transaction.
+    const int lane=threadIdx.x&31;
+    sparse_window_entry(g,row,b,lane,count,window_id,window_valid);
+    sparse_window_entry(g,row,b,32+lane,count,following_id,following_valid);
+  }
   for (int i=0;i<count;++i) {
     const int slot = i % Stages;
     const int phase = (i / Stages)&1;
-    const int id = block_id(g,row,i);
-    const int valid = g.valid[b*g.kvblocks+id];
+    int id,valid,prefetched_next_id=0;
+    if constexpr (IndexPrefetch) {
+      if (i>0 && (i&31)==0) {
+        window_id=following_id; window_valid=following_valid;
+        sparse_window_entry(g,row,b,i+32+(threadIdx.x&31),count,following_id,following_valid);
+      }
+      id=__shfl_sync(0xffffffff,window_id,i&31);
+      valid=__shfl_sync(0xffffffff,window_valid,i&31);
+      prefetched_next_id=__shfl_sync(0xffffffff,
+          (i+Stages)/32>i/32 ? following_id : window_id,(i+Stages)&31);
+    } else {
+      id=block_id(g,row,i);
+      valid=g.valid[b*g.kvblocks+id];
+    }
     wait(k_ready[slot],phase);
     if (valid > 0) {
       warpgroup::mm_ABt(scores,q[0],k[slot]);
@@ -143,7 +173,7 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
     }
     if constexpr (ProducerWarps == 0) {
       if (threadIdx.x == 0 && i+Stages<count) {
-        const int next_id=block_id(g,row,i+Stages);
+        const int next_id=IndexPrefetch ? prefetched_next_id : block_id(g,row,i+Stages);
         tma::expect_bytes(k_ready[slot],sizeof(Tile));
         tma::load_async(k[slot],g.k,coord<Tile>{b,kh,next_id,0},k_ready[slot]);
       }
@@ -173,7 +203,7 @@ void draftattn_hopper_ws_bf16(const __grid_constant__ Globals<D> g) {
     warpgroup::sync(1);
     if constexpr (ProducerWarps == 0) {
       if (threadIdx.x == 0 && i+Stages<count) {
-        const int next_id=block_id(g,row,i+Stages);
+        const int next_id=IndexPrefetch ? prefetched_next_id : block_id(g,row,i+Stages);
         tma::expect_bytes(v_ready[slot],sizeof(Tile));
         tma::load_async(v[slot],g.v,coord<Tile>{b,kh,next_id,0},v_ready[slot]);
       }
@@ -329,7 +359,7 @@ template<int D, int Stages> constexpr int shared_bytes() {
   return sizeof(typename G::tile)*(1+2*Stages)+sizeof(typename G::ltile);
 }
 
-template<int D, int Stages, int ProducerWarps, int InlineCtas=3>
+template<int D, int Stages, int ProducerWarps, int InlineCtas=3, bool IndexPrefetch=false>
 void launch(torch::Tensor q, torch::Tensor k, torch::Tensor v,
             torch::Tensor ids, torch::Tensor counts, torch::Tensor valid,
             torch::Tensor out, torch::Tensor lse, float scale, int prefix, int order, bool overlap) {
@@ -343,14 +373,14 @@ void launch(torch::Tensor q, torch::Tensor k, torch::Tensor v,
       ids.data_ptr<int32_t>(),counts.data_ptr<int32_t>(),valid.data_ptr<int32_t>(),
       int(qs/64),int(ks/64),int(h),int(kh),int(ids.size(3)),prefix,order,scale};
   constexpr int bytes=shared_bytes<D,Stages>();
-  auto kernel=overlap ? draftattn_hopper_overlap_bf16<D,Stages> : draftattn_hopper_ws_bf16<D,Stages,ProducerWarps,InlineCtas>;
+  auto kernel=overlap ? draftattn_hopper_overlap_bf16<D,Stages> : draftattn_hopper_ws_bf16<D,Stages,ProducerWarps,InlineCtas,IndexPrefetch>;
   C10_CUDA_CHECK(cudaFuncSetAttribute(kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,bytes));
   kernel<<<dim3((qs/64)*h,1,b),overlap ? 160 : (ProducerWarps == 0 ? 128 : (ProducerWarps == 1 ? 160 : 256)),bytes,at::cuda::getCurrentCUDAStream(q.get_device())>>>(g);
 }
 
 std::tuple<torch::Tensor,torch::Tensor> forward(
     torch::Tensor q,torch::Tensor k,torch::Tensor v,torch::Tensor ids,
-    torch::Tensor counts,torch::Tensor valid,double scale,int64_t prefix,int64_t stages,int64_t order,int64_t producer_warps,bool overlap,int64_t inline_cta_target) {
+    torch::Tensor counts,torch::Tensor valid,double scale,int64_t prefix,int64_t stages,int64_t order,int64_t producer_warps,bool overlap,int64_t inline_cta_target,bool index_prefetch) {
   TORCH_CHECK(q.is_cuda(),"Hopper native inputs must be CUDA");
   c10::cuda::CUDAGuard guard(q.device());
   auto props=at::cuda::getCurrentDeviceProperties();
@@ -374,9 +404,11 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   TORCH_CHECK(producer_warps==0 || producer_warps==1 || producer_warps==4,"producer_warps must be 0, 1 or 4");
   TORCH_CHECK(!overlap || (producer_warps==1 && stages>=2),"overlap requires one producer warp and at least two stages");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"CTA target4 requires inline producer0 without overlap");
+  TORCH_CHECK(!index_prefetch || (producer_warps==0 && !overlap && inline_cta_target==3),"index prefetch requires inline target3");
   auto out=torch::empty_like(q);
   auto lse=torch::empty({q.size(0),q.size(1),q.size(2)},q.options().dtype(at::kFloat));
-#define DISPATCH(D,S) do { if(producer_warps==0 && inline_cta_target==4) launch<D,S,0,4>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order),overlap); \
+#define DISPATCH(D,S) do { if(index_prefetch) launch<D,S,0,3,true>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order),overlap); \
+                     else if(producer_warps==0 && inline_cta_target==4) launch<D,S,0,4>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order),overlap); \
                      else if(producer_warps==0) launch<D,S,0>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order),overlap); \
                      else if(producer_warps==1) launch<D,S,1>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order),overlap); \
                      else launch<D,S,4>(q,k,v,ids,counts,valid,out,lse,float(scale),int(prefix),int(order),overlap); } while(0)
@@ -390,8 +422,8 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   return {out,lse};
 }
 
-template<int D,int S,int ProducerWarps,int InlineCtas=3> std::vector<int64_t> resource_info(bool overlap) {
-  auto kernel=overlap ? draftattn_hopper_overlap_bf16<D,S> : draftattn_hopper_ws_bf16<D,S,ProducerWarps,InlineCtas>;
+template<int D,int S,int ProducerWarps,int InlineCtas=3,bool IndexPrefetch=false> std::vector<int64_t> resource_info(bool overlap) {
+  auto kernel=overlap ? draftattn_hopper_overlap_bf16<D,S> : draftattn_hopper_ws_bf16<D,S,ProducerWarps,InlineCtas,IndexPrefetch>;
   constexpr int dynamic_bytes=shared_bytes<D,S>();
   const int threads=overlap ? 160 : (ProducerWarps == 0 ? 128 : (ProducerWarps == 1 ? 160 : 256));
   C10_CUDA_CHECK(cudaFuncSetAttribute(kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,dynamic_bytes));
@@ -403,7 +435,7 @@ template<int D,int S,int ProducerWarps,int InlineCtas=3> std::vector<int64_t> re
           int64_t(attributes.localSizeBytes),threads,resident};
 }
 
-std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_warps,bool overlap,int64_t inline_cta_target) {
+std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_warps,bool overlap,int64_t inline_cta_target,bool index_prefetch) {
   TORCH_CHECK(q.is_cuda(),"CUDA query required");
   c10::cuda::CUDAGuard guard(q.device());
   auto props=at::cuda::getCurrentDeviceProperties();
@@ -412,7 +444,8 @@ std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_w
   TORCH_CHECK(stages>=1 && stages<=3 && (producer_warps==0 || producer_warps==1 || producer_warps==4),"uncompiled resources requested");
   TORCH_CHECK(!overlap || (producer_warps==1 && stages>=2),"overlap requires producer1/stages2+");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"invalid CTA target");
-#define RES(D,S) if(producer_warps==0 && inline_cta_target==4) return resource_info<D,S,0,4>(overlap); else if(producer_warps==0) return resource_info<D,S,0>(overlap); else if(producer_warps==1) return resource_info<D,S,1>(overlap); else return resource_info<D,S,4>(overlap)
+  TORCH_CHECK(!index_prefetch || (producer_warps==0 && !overlap && inline_cta_target==3),"index prefetch requires inline target3");
+#define RES(D,S) if(index_prefetch) return resource_info<D,S,0,3,true>(overlap); else if(producer_warps==0 && inline_cta_target==4) return resource_info<D,S,0,4>(overlap); else if(producer_warps==0) return resource_info<D,S,0>(overlap); else if(producer_warps==1) return resource_info<D,S,1>(overlap); else return resource_info<D,S,4>(overlap)
   if(q.size(3)==64) {
     if(stages==1) { RES(64,1); } if(stages==2) { RES(64,2); } RES(64,3);
   } else {
@@ -424,8 +457,8 @@ std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_w
 
 TORCH_LIBRARY(draftattn_hopper_native,lib) {
   lib.def("forward(Tensor q, Tensor k, Tensor v, Tensor ids, Tensor counts, Tensor valid, "
-          "float scale, int prefix=0, int stages=2, int order=0, int producer_warps=4, bool overlap=False, int inline_cta_target=3) -> (Tensor, Tensor)");
-  lib.def("resources(Tensor q, int stages=2, int producer_warps=4, bool overlap=False, int inline_cta_target=3) -> int[]");
+          "float scale, int prefix=0, int stages=2, int order=0, int producer_warps=4, bool overlap=False, int inline_cta_target=3, bool index_prefetch=False) -> (Tensor, Tensor)");
+  lib.def("resources(Tensor q, int stages=2, int producer_warps=4, bool overlap=False, int inline_cta_target=3, bool index_prefetch=False) -> int[]");
 }
 TORCH_LIBRARY_IMPL(draftattn_hopper_native,CUDA,lib) {
   lib.impl("forward",TORCH_FN(draftattn_hopper::forward));
