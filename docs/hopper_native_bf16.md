@@ -168,3 +168,63 @@ Counts43..268 with CV0.1673. Query group2/4/8 request-to-unique-block ratios
 models are not measured CTA lifetimes. L2/HBM/stall claims remain unavailable
 while Nsight Compute reports ERR_NVGPUCTRPERM. FA4 SM90 direct-LUT iteration,
 runtime scheduling and H100 real-device acceptance remain open work.
+
+
+## Real-input asynchronous / masking / scheduling checkpoint
+
+The following receipts are on H200 under the independent experiment root;
+small JSON copies are in `optimization/evidence/gpu_tests/h200/hopper_native_bf16`.
+No default backend was changed by these experiments.
+
+`hopper_native_97756e1/attention_components.json`: 19 alternating raw-BF16
+complete Attention calls, unchanged captured routes and sampled FP32 checks:
+serial LUT-prefetch81.709ms, uniform overlap+prefetch80.753ms,
+unit-rescale-skip82.370ms, cuDNN with identical peripherals75.928ms.
+Dense BF16 Torch cuDNN666.692ms is faster than Flash1035.959ms;
+same-card Attention ratios are8.2559x owned and8.7806x cuDNN sparse.
+These are neither frozen-kernel nor generation ratios. Matched5090 BF16 is pending.
+A separate11-repeat component pass uses each component's actual CUDA stream:
+owned Sparse47.388ms, packing/pooling21.666ms, routing7.964ms,
+concurrent Dense Prefix20.165ms, assembly2.130ms, LUT0.227ms;
+cuDNN Sparse44.169ms and explicit metadata0.074ms. Components overlap and
+include event-span queue/host effects; summing them is not Attention E2E.
+Bounded Nsight Systems evidence is preserved alongside the JSON.
+
+Variants5 (completion-sync removal) and7 (dedicated producer warp, independent
+K/QK and V/PV release frontiers) pass full Racecheck with zero hazards but regress
+performance. Variant6 skips unit output-rescales before QK issue; grouped MMA
+and correctness pass, but complete Attention regresses. All remain ablations.
+Do not infer a benefit from sync removal or producer specialization alone.
+
+`hopper_native_6b0eea7/fa4_blockmask_gate.json` passes28 mathematical/boundary
+cases plus updated-metadata Graph and two-stream tests. The isolated patch
+`fa4_sm90_block_valid_mask.patch` replaces per-score generic mask callbacks with
+one valid-length load per K64 block and the native SM90 R2P mask. It preserves
+Prefix joint normalization, ragged and zero-valid semantics. Pinned upstream
+is928cdea0aaa96ea99a366109cc64d4207a69b84d. In25 alternating frozen calls:
+FA4 generic overlap90.142ms -> blockmask overlap61.308ms; blockmask serial
+70.621ms, owned uniform+prefetch50.816ms, cuDNN46.054ms.
+Required FA4 metadata materialization is about0.068ms in a separate profiler pass;
+it cannot explain the tens-of-ms generic mask gap. Actual FA4 launch resources
+are256threads,255registers/thread,82944shared bytes, local0. Static resources
+are not hardware utilization. The legal whole-warpgroup224/24 register-budget
+candidate passes the same semantic gates, but profiler kernel sums61.912 versus
+61.500ms do not establish a material extra kernel win; event-span differences
+need queue/host-gap qualification. It is not the default.
+
+`hopper_native_af1aa67/cta_intervals_v2.json` uses a separate globaltimer/smid
+specialization; output and natural LSE equal the uninstrumented kernel bitwise.
+95872 CTAs across132SMs were recorded per replay. Last-SM completion after median
+SM completion occupies0.119%-0.248% of the interval envelope; all132SMs have a
+timestamped resident CTA at99.5%. This does not measure executing warps or idle
+hardware counters. Head-major plain median51.822ms versus query-major80.001ms;
+tracing changes medians by1.05%/1.34%. Event spans validate each interval envelope,
+but head-major envelopes vary69.748/59.417/50.404ms even after moving CPU summaries
+outside the capture burst. Preserve the earlier anomalous v1 trace too; CPU
+statistics were not proven the cause. A large pure tail imbalance is not supported
+by these captures; bulk locality/supply remains a better next hypothesis.
+
+H100 acceptance, matched two-card BF16, and complete Hopper H3 generation/quality
+remain open. The historical10-update H3 pilot regression is not resolved by these
+Attention measurements. Nsight Compute ERR_NVGPUCTRPERM remains a hard limitation;
+no L2-hit, HBM-byte, warp-stall or dynamic-overlap percentage is claimed.
