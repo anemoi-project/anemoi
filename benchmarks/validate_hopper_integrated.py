@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--preparation",choices=("original","vector_fused"),default="original")
     parser.add_argument("--prefix-schedule",choices=("original","after_prepare"),default="original")
     parser.add_argument("--prefix-backend",choices=("flash","cudnn","fa4"))
+    parser.add_argument("--router",choices=("original","retained_scatter"),default="original")
     args=parser.parse_args()
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa import executor
@@ -75,7 +76,8 @@ def main():
                                             "ANEMOI_HOPPER_INLINE_CTA_TARGET":str(ctas),
                                             "ANEMOI_PREFIX_SDPA_BACKEND":prefix_backend,
                                             "ANEMOI_HOPPER_PREPARATION":args.preparation,
-                                            "ANEMOI_HOPPER_PREFIX_SCHEDULE":args.prefix_schedule}), \
+                                            "ANEMOI_HOPPER_PREFIX_SCHEDULE":args.prefix_schedule,
+                                            "ANEMOI_HOPPER_ROUTER":args.router if backend=="hopper_native" else "original"}), \
                      patch.object(executor,"_route_sm89_probability",side_effect=capture):
                     out=executor.execute_ragged_attention(*inputs,prefix_tokens=prefix,video_shape=(1,24,42),layer=0,
                         query_block_size=64,sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,
@@ -87,7 +89,7 @@ def main():
                 difference=out.float()-expected
                 result={"candidate":name,"prefix":prefix,"maxpool_weight":weight,"backend":backend,"mainloop":mainloop,"producer_warps":pw,"stages":stage,
                         "overlap_variant":variant,"index_prefetch":prefetch,"preparation":args.preparation if backend=="hopper_native" else "legacy","prefix_schedule":args.prefix_schedule if backend=="hopper_native" else "original",
-                        "inline_cta_target":ctas,"prefix_backend":prefix_backend,
+                        "inline_cta_target":ctas,"prefix_backend":prefix_backend,"router":args.router if backend=="hopper_native" else "original",
                         "route_ids_counts_bitwise_equal":same_route,"output_dtype":str(out.dtype),
                         "fp32_output_pass":torch.allclose(out.float(),expected,atol=.08,rtol=.02),
                         "relative_l2":(difference.norm()/expected.norm().clamp_min(1e-12)).item(),"max_abs":difference.abs().max().item()}
@@ -97,6 +99,8 @@ def main():
             "cases":cases,"occupancy_before":before,"occupancy_after":inventory(),
             "native_manifest":json.loads(Path(os.environ["ANEMOI_HOPPER_NATIVE_MANIFEST"]).read_text()),
             "peripheral_manifest":json.loads(Path(os.environ["ANEMOI_HOPPER_PERIPHERAL_MANIFEST"]).read_text())}
+    if args.router!="original":
+        record["router_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_ROUTER_MANIFEST"]).read_text())
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(record,indent=2)+"\n")
 

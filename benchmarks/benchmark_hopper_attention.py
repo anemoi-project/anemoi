@@ -84,7 +84,7 @@ def main():
                  sparsity_ratio=.95,nvfp4_ratio=0.,int8_ratio=0.,fp16_ratio=1.,prefix_kv_precision="fp16",
                  prefix_query_precision="fp16",maxpool_weight=.2)
     base=dict(backend="hopper_native",mainloop="owned",producer_warps=0,stages=1,
-              overlap=False,inline_cta_target=3,index_prefetch=False,overlap_variant=0,prefix_backend="flash",preparation="original",prefix_schedule="original")
+              overlap=False,inline_cta_target=3,index_prefetch=False,overlap_variant=0,prefix_backend="flash",preparation="original",prefix_schedule="original",router="original")
     def candidate(**overrides):return {**base,**overrides}
     groups={"B0_bf16_input_fp16_inner":candidate(backend="legacy"),
             "C1_bf16_inline_stage1":candidate(),
@@ -114,6 +114,9 @@ def main():
                        "C1_bf16_uniform_overlap_prefetch_vector_prepare","cuDNN_bf16_same_peripherals_vector_prepare",
                        "C1_bf16_uniform_overlap_prefetch_vector_prepare_defer_prefix","cuDNN_bf16_same_peripherals_vector_prepare_defer_prefix"):
             groups[source+"_fa4_prefix"]={**groups[source],"prefix_backend":"fa4"}
+    for source in tuple(groups):
+        if groups[source]["backend"]=="hopper_native":
+            groups[source+"_retained_scatter_router"]={**groups[source],"router":"retained_scatter"}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
@@ -127,7 +130,8 @@ def main():
                           ANEMOI_HOPPER_INLINE_CTA_TARGET=str(config["inline_cta_target"]),
                           ANEMOI_HOPPER_INDEX_PREFETCH="1" if config["index_prefetch"] else "0",
                           ANEMOI_HOPPER_OVERLAP_VARIANT=str(config["overlap_variant"]),
-                          ANEMOI_PREFIX_SDPA_BACKEND=config["prefix_backend"],ANEMOI_HOPPER_PREFIX_SCHEDULE=config["prefix_schedule"])
+                          ANEMOI_PREFIX_SDPA_BACKEND=config["prefix_backend"],ANEMOI_HOPPER_PREFIX_SCHEDULE=config["prefix_schedule"],
+                          ANEMOI_HOPPER_ROUTER=config["router"])
         return executor.execute_ragged_attention(*inputs,**options)
     calls={name:(lambda name=name:run(name)) for name in groups}
     record={"scope":"complete Attention from actual raw H3 BF16 inputs to BSHD output; not generation",
@@ -194,6 +198,8 @@ def main():
     record["occupancy_after"]=inventory()
     record["native_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_NATIVE_MANIFEST"]).read_text())
     record["peripheral_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_PERIPHERAL_MANIFEST"]).read_text())
+    if any(g["router"]!="original" for g in groups.values()):
+        record["router_manifest"]=json.loads(Path(os.environ["ANEMOI_HOPPER_ROUTER_MANIFEST"]).read_text())
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(record,indent=2)+"\n")
     print(json.dumps({"median_ms":{k:v["median_event_span_ms"] for k,v in record["timings"].items()},
