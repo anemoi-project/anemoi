@@ -28,6 +28,14 @@ CUDA_HOME=/usr/local/cuda-12.9 MPA_PYTHON="$VIRTUAL_ENV/bin/python" \
 export ANEMOI_HOPPER_CONFIG="$PWD/build/hopper/runtime.json"
 ```
 
+The installer was exercised from source with SM90a code generation on a5090
+host, GPUs hidden, CUDA12.8, against existing isolated Python dependencies.
+This caught and fixed disabled BF16 implicit conversions; all three libraries
+compile and configure successfully. Fresh CUDA12.9 H200 build/GPU validation
+is queued after model timing. This is not a claim of a pristine from-empty
+Python environment installation. If PyPI is unavailable, standard `PIP_NO_INDEX`
+and `PIP_FIND_LINKS` can point at the exact cached wheels.
+
 The installer refuses an existing output directory. It builds the original
 shared DraftMap extension plus vector peripherals and exact Router for SM90a;
 **it does not build the experimental owned Sparse Mainloop**. Build logs and
@@ -94,7 +102,8 @@ CUDA_VISIBLE_DEVICES=0 python benchmarks/validate_native_sparse_graph.py --dtype
 
 The default profile passes12 integrated Prefix/Pooling mathematical cases,
 exact IDs/Counts checks, full-pipeline Graph replay with changing routing and
-two-stream bitwise isolation. CPU regression:90 passed,2 skipped,133 subtests.
+two-stream bitwise isolation. Final CPU regression:263 passed,34 skipped,184 subtests (GPU cases skipped
+with devices hidden).
 SM120 auto-versus-legacy passes six FP16/BF16 Prefix cases bitwise and makes
 zero cuDNN calls. The existing BSA gates cover empty rows, poisoned metadata,
 Ragged valid lengths, arbitrary positive Scale, Output and LSE.
@@ -167,7 +176,9 @@ seed43,49 updates,8 Dense warmup, final Dense48/49, current pooling/verifier and
 fixed thresholds. A10-update pilot is not a full-generation result.
 
 The final full49-update Relay cuDNN run completed and recorded1,950 actual
-Sparse backend calls. Its matched Dense reference, decoding and GPU quality
+Sparse backend calls,261 ACCEPT/129 REJECT layer-block decisions (66.92%
+acceptance) and80.93GiB peak allocated memory. Denoising wall time is1971.838s.
+Its matched Dense reference, decoding and GPU quality
 validation are pending. No full-generation speedup or video-quality conclusion
 is established yet. The Sparse run enables first-use diagnostics; its Dense
 reference uses native H3 Torch Flash and has no such diagnostics, so any ensuing

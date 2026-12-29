@@ -465,5 +465,72 @@
     "completed full49-update generation speedup and media quality",
     "same-precision BF16 5090/H200 speedup comparison"
   ],
-  "runtime_identity_guard": "af51eb0 final guard/config identity CPU probe passes; runtime mathematical path unchanged from measured commit"
+  "runtime_identity_guard": "af51eb0 final guard/config identity CPU probe passes; runtime mathematical path unchanged from measured commit",
+  "cpu_regression": {
+    "passed": 263,
+    "skipped": 34,
+    "subtests_passed": 184,
+    "gpu_visibility": "hidden",
+    "code_commit": "af51eb0",
+    "remote_log": "release/cudnn_v1/cpu_tests_final.log"
+  },
+  "source_install_compile_validation": {
+    "scope": "complete installer source compile/configure, GPU hidden; existing Python dependencies, CUDA12.8; not Hopper GPU validation",
+    "source_commit": "71c78275cec9ab4472f689d440a5792d48c33976",
+    "libraries": [
+      {
+        "path": "/tmp/anemoi-native-sparse-20261228/worktrees/release-sm90-install-v2/anemoi/layers/attention/mpa/_cuda_attention.cpython-312-x86_64-linux-gnu.so",
+        "bytes": 13723576,
+        "sha256": "0b0545988ba80070861a121bc7028ef006f0ed892026422552bc8f449e6c585b",
+        "architectures": [
+          "sm_90a"
+        ]
+      },
+      {
+        "path": "/tmp/anemoi-native-sparse-20261228/audit/cross_architecture_v1/release_install_v3/install/peripherals/draftattn_hopper_peripherals_0e3d3db7bea2.so",
+        "bytes": 6283120,
+        "sha256": "07794b93cbf9850911b18725ac4225e82b2af7c5835b27ea2f3d9bfa5af03861",
+        "architectures": [
+          "sm_90a"
+        ]
+      },
+      {
+        "path": "/tmp/anemoi-native-sparse-20261228/audit/cross_architecture_v1/release_install_v3/install/router/draftattn_hopper_router_0e3d3db7bea2.so",
+        "bytes": 1892824,
+        "sha256": "0aef66342382d086af4964b865cc317c2c262e6214050ae1f3f3f22873ae4b65",
+        "architectures": [
+          "sm_90a"
+        ]
+      }
+    ],
+    "versions": {
+      "torch": "2.9.1+cu128",
+      "nvidia-cudnn-frontend": "1.35.1",
+      "nvidia-cutlass-dsl": "4.9.1",
+      "apache-tvm-ffi": "0.1.11"
+    },
+    "installer_log_sha256": "0c23100745b3744fb777931360e7a4db96b4395d83c686b8931d614a79f94d0e",
+    "offline_wheels_after_network_timeout": true
+  },
+  "full_h3_partial": {
+    "scope": "full49-update cuDNN Sparse run only; Dense/quality pending",
+    "runtime_commit": "df66c8852b9c5631e2eb8c9ec09c781117e7ccd2",
+    "scheduler_updates": 49,
+    "denoise_wall_s": 1971.8382232389413,
+    "decisions": {
+      "REJECT": 129,
+      "ACCEPT": 261
+    },
+    "accept_rate": 0.6692307692307692,
+    "actual_sparse_mainloop": "cudnn",
+    "native_sparse_calls": 1950,
+    "peak_allocated_GiB": 80.9344277381897,
+    "configuration_note": "native H3 methods unchanged; Sparse enables first-use diagnostics unlike Dense; H200 shared server",
+    "initial_hash": [
+      "aeba8eb2b3b2f423fd7b0d7d389ed9ff0e809fe1f12a52bf130c44804b37c84c",
+      "cca266c46ae165704b14452ba42356837aec3acb3a20d86205ef6c53ab879272"
+    ]
+  },
+  "first20_decision_check_evidence_sha256": "56589429fec16defe2dabb3e34dc36e7d69969bfc8b9b38d1adc24a3800befe3",
+  "first20_decision_check_note": "Same initial AV noise and 20/20 matching decisions (8 ACCEPT/12 REJECT) against prior BF16 owned pilot; not a full49-update backend-only equivalence claim."
 }
