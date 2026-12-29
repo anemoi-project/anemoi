@@ -56,6 +56,8 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--warp-pack", action="store_true")
+    parser.add_argument("--candidate-only", action="store_true",
+                        help="FP32-independent exact CPU route oracle without loading the historical extension")
     args = parser.parse_args()
     if args.output.exists():
         raise FileExistsError(args.output)
@@ -86,9 +88,10 @@ def main():
                         anchors.flatten()[anchor_ids.long()] = True
                         a, ai, ac = (anchors, anchor_ids, anchor_ids.numel()) if with_anchors else (None, None, 0)
                         expected = reference(probability, high, middle, a)
-                        old = sm89_h3_route_precision(probability, high, middle, a, ai, ac)
+                        if not args.candidate_only:
+                            old = sm89_h3_route_precision(probability, high, middle, a, ai, ac)
+                            require_equal(expected, old)
                         new = ops.route(probability, high, middle, 0, a, ai, ac, args.warp_pack)
-                        require_equal(expected, old)
                         require_equal(expected, new)
                         records.append(dict(columns=columns, pattern=pattern, keep=keep, high=high,
                                             middle=middle, anchors=with_anchors, bitwise_equal=True))
@@ -118,7 +121,8 @@ def main():
     for p, output in zip(inputs, outputs):
         require_equal(reference(p, 101, 0, None), output)
     record = dict(scope="Router exact FP16 probability ranking, not Attention arithmetic",
-                  cases=records, case_count=len(records), warp_pack=args.warp_pack, graph_dynamic_replays=5,
+                  cases=records, case_count=len(records), historical_extension_compared=not args.candidate_only,
+                  warp_pack=args.warp_pack, graph_dynamic_replays=5,
                   independent_streams=2, build=json.loads(args.manifest.read_text()),
                   script_sha256=file_hash(__file__), occupancy_before=before, occupancy_after=inventory())
     args.output.parent.mkdir(parents=True, exist_ok=True)
