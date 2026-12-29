@@ -63,10 +63,12 @@ def main():
         shutil.copyfileobj(source, target)
     trace_path.unlink()
     kernels = {}
+    memory_activities = {}
     for event in profile.events():
         if event.device_type != torch.autograd.DeviceType.CUDA:
             continue
-        entry = kernels.setdefault(event.name, {"calls": 0, "total_cuda_us": 0.0})
+        activities = memory_activities if event.name.lower().startswith(("memcpy", "memset")) else kernels
+        entry = activities.setdefault(event.name, {"calls": 0, "total_cuda_us": 0.0})
         entry["calls"] += 1
         entry["total_cuda_us"] += event.device_time_total
     ordered_kernels = sorted(kernels.items(), key=lambda item: item[1]["total_cuda_us"], reverse=True)
@@ -79,7 +81,10 @@ def main():
         "shape": {"frames": args.frames, "heads": args.heads, "prefix": args.prefix,
                   "dtype": "FP16", "synthetic_input_std": 1.0},
         "cuda_kernel_count": sum(entry["calls"] for entry in kernels.values()),
+        "cuda_memory_activity_count": sum(entry["calls"] for entry in memory_activities.values()),
         "sum_cuda_kernel_us": sum(entry["total_cuda_us"] for entry in kernels.values()),
+        "sum_cuda_memory_us": sum(entry["total_cuda_us"] for entry in memory_activities.values()),
+        "memory_activities": [{"name": name, **entry} for name, entry in memory_activities.items()],
         "kernels": [{"name": name, **entry} for name, entry in ordered_kernels],
     }
     args.output.write_text(json.dumps(receipt, indent=2) + "\n")
