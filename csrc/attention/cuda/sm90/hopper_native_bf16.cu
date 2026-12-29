@@ -361,7 +361,7 @@ void draftattn_hopper_overlap_bf16(const __grid_constant__ Globals<D> g) {
 // K(i+1) starts after QK(i) retires; V(i+1) starts only after PV(i-1)
 // releases its alternating slot. This isolates a data-lifetime design change
 // from arbitrary Stage/Launch-Bounds sweeps.
-template<int D>
+template<int D,bool ElideCompletedMmaSync=false>
 __global__ __launch_bounds__(128,3)
 void draftattn_hopper_inline_overlap_bf16(const __grid_constant__ Globals<D> g) {
 #if defined(__CUDA_ARCH_FEAT_SM90_ALL)
@@ -414,7 +414,12 @@ void draftattn_hopper_inline_overlap_bf16(const __grid_constant__ Globals<D> g) 
     }
     if(valid>0 && i>0 && previous_valid>0) warpgroup::mma_async_wait<1>();
     else if(valid>0) warpgroup::mma_async_wait();
-    warpgroup::sync(1);
+    // A completed collective QK already retires every Shared-K read and
+    // implies all participating warps consumed this K-ready phase. With no
+    // QK (zero valid Keys), retain the explicit rendezvous before rearming.
+    if constexpr (ElideCompletedMmaSync) {
+      if(valid<=0) warpgroup::sync(1);
+    } else warpgroup::sync(1);
     // All consumers have retired QK(i); K's single slot may now be reused.
     if(threadIdx.x==0 && i+1<count) {
       const int next=block_id(g,row,i+1);
@@ -431,7 +436,11 @@ void draftattn_hopper_inline_overlap_bf16(const __grid_constant__ Globals<D> g) 
       mul(norm,norm,rescale);row_sum(norm,scores,norm);
     }
     if(i>0 && previous_valid>0) warpgroup::mma_async_wait();
-    warpgroup::sync(1);
+    // The same completion rule applies to PV(i-1). At i=0, V1 has never
+    // been read, so its initial fill needs no consumer rendezvous.
+    if constexpr (ElideCompletedMmaSync) {
+      if(i>0 && previous_valid<=0) warpgroup::sync(1);
+    } else warpgroup::sync(1);
     // The slot of V(i-1) is free, including its zero-valid-length path.
     if(threadIdx.x==0 && i+1<count) {
       const int next=block_id(g,row,i+1),slot=(i+1)&1;
@@ -483,9 +492,9 @@ void launch(torch::Tensor q, torch::Tensor k, torch::Tensor v,
       LG{lse.data_ptr<float>(),b,h,1,qs},ptr(out),lse.data_ptr<float>(),
       ids.data_ptr<int32_t>(),counts.data_ptr<int32_t>(),valid.data_ptr<int32_t>(),
       int(qs/64),int(ks/64),int(h),int(kh),int(ids.size(3)),prefix,order,scale};
-  const bool inline_overlap=overlap && overlap_variant==2;
+  const bool inline_overlap=overlap && overlap_variant>=2;
   const int bytes=inline_overlap ? shared_bytes<D,1>()+sizeof(typename Globals<D>::tile) : shared_bytes<D,Stages>();
-  auto kernel=overlap ? (inline_overlap ? draftattn_hopper_inline_overlap_bf16<D> :
+  auto kernel=overlap ? (inline_overlap ? (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>) :
       (overlap_variant==1 ? draftattn_hopper_overlap_bf16<D,Stages,true> : draftattn_hopper_overlap_bf16<D,Stages>)) :
       draftattn_hopper_ws_bf16<D,Stages,ProducerWarps,InlineCtas,IndexPrefetch>;
   C10_CUDA_CHECK(cudaFuncSetAttribute(kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,bytes));
@@ -516,8 +525,8 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   TORCH_CHECK(prefix>=0 && prefix<=k.size(2)/64 && std::isfinite(scale) && scale>0,"invalid Prefix/scale");
   TORCH_CHECK(stages>=1 && stages<=3 && (order==0 || order==1),"uncompiled pipeline/order requested");
   TORCH_CHECK(producer_warps==0 || producer_warps==1 || producer_warps==4,"producer_warps must be 0, 1 or 4");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=2 && (overlap || overlap_variant==0),"invalid overlap variant");
-  TORCH_CHECK(!overlap || (overlap_variant==2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"overlap variant requires its compiled producer/buffer configuration");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=3 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"overlap variant requires its compiled producer/buffer configuration");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"CTA target4 requires inline producer0 without overlap");
   TORCH_CHECK(!index_prefetch || (producer_warps==0 && !overlap && inline_cta_target==3),"index prefetch requires inline target3");
   auto out=torch::empty_like(q);
@@ -538,8 +547,8 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
 }
 
 template<int D,int S,int ProducerWarps,int InlineCtas=3,bool IndexPrefetch=false> std::vector<int64_t> resource_info(bool overlap,int overlap_variant) {
-  const bool inline_overlap=overlap && overlap_variant==2;
-  auto kernel=overlap ? (inline_overlap ? draftattn_hopper_inline_overlap_bf16<D> :
+  const bool inline_overlap=overlap && overlap_variant>=2;
+  auto kernel=overlap ? (inline_overlap ? (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>) :
       (overlap_variant==1 ? draftattn_hopper_overlap_bf16<D,S,true> : draftattn_hopper_overlap_bf16<D,S>)) :
       draftattn_hopper_ws_bf16<D,S,ProducerWarps,InlineCtas,IndexPrefetch>;
   const int dynamic_bytes=inline_overlap ? shared_bytes<D,1>()+sizeof(typename Globals<D>::tile) : shared_bytes<D,S>();
@@ -560,8 +569,8 @@ std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_w
   TORCH_CHECK(props->major==9 && props->minor==0,"SM90 only");
   TORCH_CHECK(q.dim()==4 && (q.size(3)==64 || q.size(3)==128),"D64/D128 required");
   TORCH_CHECK(stages>=1 && stages<=3 && (producer_warps==0 || producer_warps==1 || producer_warps==4),"uncompiled resources requested");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=2 && (overlap || overlap_variant==0),"invalid overlap variant");
-  TORCH_CHECK(!overlap || (overlap_variant==2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"invalid overlap producer/stages");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=3 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"invalid overlap producer/stages");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"invalid CTA target");
   TORCH_CHECK(!index_prefetch || (producer_warps==0 && !overlap && inline_cta_target==3),"index prefetch requires inline target3");
 #define RES(D,S) if(index_prefetch) return resource_info<D,S,0,3,true>(overlap,overlap_variant); else if(producer_warps==0 && inline_cta_target==4) return resource_info<D,S,0,4>(overlap,overlap_variant); else if(producer_warps==0) return resource_info<D,S,0>(overlap,overlap_variant); else if(producer_warps==1) return resource_info<D,S,1>(overlap,overlap_variant); else return resource_info<D,S,4>(overlap,overlap_variant)
