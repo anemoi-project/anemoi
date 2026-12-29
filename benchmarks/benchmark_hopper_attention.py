@@ -95,7 +95,7 @@ def main():
             "C1_bf16_uniform_overlap_completion_prefetch":candidate(stages=2,overlap=True,overlap_variant=5,index_prefetch=True),
             "C1_bf16_uniform_overlap_unit_rescale_prefetch":candidate(stages=2,overlap=True,overlap_variant=6,index_prefetch=True),
             "C1_bf16_uniform_overlap_producer1_prefetch":candidate(stages=2,producer_warps=1,overlap=True,overlap_variant=7,index_prefetch=True)}
-    for label,variant in (("reverse",8),("video_first",9)):
+    for label,variant in (("reverse",8),("video_first",9),("stagger_issues",10)):
         groups[f"C1_bf16_uniform_overlap_{label}_prefetch"]=candidate(stages=2,overlap=True,overlap_variant=variant,index_prefetch=True)
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
