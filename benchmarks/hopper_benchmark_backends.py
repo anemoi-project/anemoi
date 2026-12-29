@@ -45,7 +45,10 @@ def fa4_interface(source_root):
 
     @cute.jit
     def ragged_mask(batch,head,qidx,kidx,seqlen_info,aux_tensors):
-        return (kidx%64) < aux_tensors[0][batch,kidx//64]
+        # SM90 mask_mod receives one-element SSA vectors, not scalar Coord
+        # leaves. Extract only for the global-memory gather; return SSA bool.
+        assert cute.size(batch.shape)==1 and cute.size(kidx.shape)==1
+        return (kidx%64) < aux_tensors[0][batch[0],kidx[0]//64]
 
     return _flash_attn_fwd,BlockSparseTensorsTorch,ragged_mask
 
