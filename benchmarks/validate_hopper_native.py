@@ -109,7 +109,7 @@ def main():
     parser.add_argument("--overlap-only",action="store_true")
     parser.add_argument("--inline-cta-target",type=int,choices=(3,4),default=3)
     parser.add_argument("--index-prefetch",action="store_true")
-    parser.add_argument("--overlap-variant",type=int,choices=tuple(range(7)),default=0)
+    parser.add_argument("--overlap-variant",type=int,choices=tuple(range(8)),default=0)
     args = parser.parse_args()
     if args.output.exists(): raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa.backends.hopper_native import load_hopper_native
@@ -124,7 +124,7 @@ def main():
     operation = (lambda *a:native(*a,True,3,args.index_prefetch,args.overlap_variant)) if args.overlap_only else (lambda *a:native(*a,False,3,True)) if args.index_prefetch else (
         (lambda *a:native(*a,False,4)) if args.inline_cta_target==4 else native)
     stage_choices=((2,) if args.overlap_variant>=2 else (2,3)) if args.overlap_only else (1,2,3)
-    producer_choices=((0,) if args.overlap_variant>=2 else (1,)) if args.overlap_only else ((0,) if args.inline_cta_target==4 or args.index_prefetch else (0,1,4))
+    producer_choices=((1,) if args.overlap_variant==7 else ((0,) if args.overlap_variant>=2 else (1,))) if args.overlap_only else ((0,) if args.inline_cta_target==4 or args.index_prefetch else (0,1,4))
     cases, resources = [], {}
     prefixes = (0,) if args.smoke else (0,1,64,65,129,1415)
     for d in ((128,) if args.smoke else (64,128)):

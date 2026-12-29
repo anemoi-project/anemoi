@@ -93,7 +93,8 @@ def main():
             "C1_bf16_uniform_overlap":candidate(stages=2,overlap=True,overlap_variant=4),
             "C1_bf16_uniform_overlap_prefetch":candidate(stages=2,overlap=True,overlap_variant=4,index_prefetch=True),
             "C1_bf16_uniform_overlap_completion_prefetch":candidate(stages=2,overlap=True,overlap_variant=5,index_prefetch=True),
-            "C1_bf16_uniform_overlap_unit_rescale_prefetch":candidate(stages=2,overlap=True,overlap_variant=6,index_prefetch=True)}
+            "C1_bf16_uniform_overlap_unit_rescale_prefetch":candidate(stages=2,overlap=True,overlap_variant=6,index_prefetch=True),
+            "C1_bf16_uniform_overlap_producer1_prefetch":candidate(stages=2,producer_warps=1,overlap=True,overlap_variant=7,index_prefetch=True)}
     if args.candidates:
         unknown=set(args.candidates)-groups.keys()
         if unknown:parser.error(f"unknown candidates: {sorted(unknown)}")
