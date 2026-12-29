@@ -29,7 +29,7 @@ def main():
     parser.add_argument("--hopper-overlap",action="store_true")
     parser.add_argument("--hopper-inline-cta-target",type=int,choices=(3,4),default=3)
     parser.add_argument("--hopper-index-prefetch",action="store_true")
-    parser.add_argument("--hopper-overlap-variant",type=int,choices=(0,1,2,3,4,5),default=0)
+    parser.add_argument("--hopper-overlap-variant",type=int,choices=tuple(range(7)),default=0)
     parser.add_argument("--preparation", choices=("legacy", "native"), required=True)
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--pilot", action="store_true")

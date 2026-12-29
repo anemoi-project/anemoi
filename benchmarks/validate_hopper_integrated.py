@@ -41,6 +41,7 @@ def main():
         "uniform":("hopper_native",0,2,"owned",3,"flash",4,False),
         "uniform_prefetch":("hopper_native",0,2,"owned",3,"flash",4,True),
         "uniform_completion_prefetch":("hopper_native",0,2,"owned",3,"flash",5,True),
+        "uniform_unit_rescale_prefetch":("hopper_native",0,2,"owned",3,"flash",6,True),
     }
     if args.candidates:
         unknown=set(args.candidates)-configurations.keys()

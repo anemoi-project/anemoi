@@ -512,10 +512,27 @@ __device__ inline void uniform_online_softmax(Scores& scores,int valid,float sca
   mul(norm,norm,rescale);row_sum(norm,scores,norm);
 }
 
+template<class Tile,class Vec>
+__device__ inline void rescale_output_if_changed(Tile& output,const Vec& rescale) {
+  bool changed=false;
+  #pragma unroll
+  for(int i=0;i<Vec::outer_dim;++i) {
+    #pragma unroll
+    for(int j=0;j<Vec::inner_dim;++j) {
+      const auto x=rescale.data[i][j];
+      changed|=x.x!=1.f || x.y!=1.f;
+    }
+  }
+  // Multiplication by exactly one cannot change finite O. Vote per warp so
+  // the branch is uniform over every register-tile row handled by that warp.
+  if(__any_sync(0xffffffff,changed)) mul_row(output,output,rescale);
+  compiler_tile_fence(output);
+}
+
 // Uniform MMA prologue / steady state / drain. Invalid selected blocks still
 // issue their physical MMA tiles, with P=0 and no effective Keys. This avoids
 // divergent MMA paths that PTXAS C7518 serialized in the first overlap design.
-template<int D,bool IndexPrefetch=false,bool ElideCompletedMmaSync=false>
+template<int D,bool IndexPrefetch=false,bool ElideCompletedMmaSync=false,bool SkipUnitRescale=false>
 __global__ __launch_bounds__(128,3)
 void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g) {
 #if defined(__CUDA_ARCH_FEAT_SM90_ALL)
@@ -585,9 +602,13 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
       valid=__shfl_sync(0xffffffff,window_valid,i&31);
       lookahead_id=__shfl_sync(0xffffffff,(i+1)/32>i/32 ? following_id : window_id,(i+1)&31);
     } else valid=g.valid[b*g.kvblocks+block_id(g,row,i)];
+    // The optional branch must finish before issuing QK: branching over an
+    // accumulator operation while another MMA is in flight previously caused
+    // PTXAS C7518 serialization. Preserve the uniform MMA issue path below.
+    if constexpr(SkipUnitRescale) rescale_output_if_changed(output,rescale);
     wait(k_ready,i&1);
     warpgroup::mm_ABt(scores,q[0],k[0]);
-    mul_row(output,output,rescale);
+    if constexpr(!SkipUnitRescale) mul_row(output,output,rescale);
     wait(v_ready[(i-1)&1],((i-1)/2)&1);
     warpgroup::mma_AB(output,probabilities,v[(i-1)&1]);
     warpgroup::mma_async_wait<1>();compiler_tile_fence(scores);
@@ -608,7 +629,8 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
     }
     copy(probabilities,scores);any_valid|=valid>0;
   }
-  mul_row(output,output,rescale);
+  if constexpr(SkipUnitRescale) rescale_output_if_changed(output,rescale);
+  else mul_row(output,output,rescale);
   wait(v_ready[(count-1)&1],((count-1)/2)&1);
   warpgroup::mma_AB(output,probabilities,v[(count-1)&1]);
   warpgroup::mma_async_wait();compiler_tile_fence(output);
@@ -624,6 +646,13 @@ void draftattn_hopper_uniform_overlap_bf16(const __grid_constant__ Globals<D> g)
 #else
   asm volatile("trap;");
 #endif
+}
+
+template<int D,bool IndexPrefetch>
+auto select_uniform_overlap(int variant) {
+  if(variant==6) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,false,true>;
+  if(variant==5) return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,true>;
+  return &draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch>;
 }
 
 template<int D, int Stages> constexpr int shared_bytes() {
@@ -650,7 +679,7 @@ void launch(torch::Tensor q, torch::Tensor k, torch::Tensor v,
       int(qs/64),int(ks/64),int(h),int(kh),int(ids.size(3)),prefix,order,scale};
   const bool inline_overlap=overlap && overlap_variant>=2;
   const int bytes=inline_overlap ? shared_bytes<D,1>()+sizeof(typename Globals<D>::tile) : shared_bytes<D,Stages>();
-  auto kernel=overlap ? (inline_overlap ? (overlap_variant>=4 ? (overlap_variant==5 ? draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,true> : draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch>) : (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>)) :
+  auto kernel=overlap ? (inline_overlap ? (overlap_variant>=4 ? select_uniform_overlap<D,IndexPrefetch>(overlap_variant) : (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>)) :
       (overlap_variant==1 ? draftattn_hopper_overlap_bf16<D,Stages,true> : draftattn_hopper_overlap_bf16<D,Stages>)) :
       draftattn_hopper_ws_bf16<D,Stages,ProducerWarps,InlineCtas,IndexPrefetch>;
   C10_CUDA_CHECK(cudaFuncSetAttribute(kernel,cudaFuncAttributeMaxDynamicSharedMemorySize,bytes));
@@ -681,7 +710,7 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
   TORCH_CHECK(prefix>=0 && prefix<=k.size(2)/64 && std::isfinite(scale) && scale>0,"invalid Prefix/scale");
   TORCH_CHECK(stages>=1 && stages<=3 && (order==0 || order==1),"uncompiled pipeline/order requested");
   TORCH_CHECK(producer_warps==0 || producer_warps==1 || producer_warps==4,"producer_warps must be 0, 1 or 4");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=5 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=6 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"overlap variant requires its compiled producer/buffer configuration");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"CTA target4 requires inline producer0 without overlap");
   TORCH_CHECK(!index_prefetch || (producer_warps==0 && (!overlap || overlap_variant>=4) && inline_cta_target==3),"index prefetch requires inline target3 or uniform overlap");
@@ -704,7 +733,7 @@ std::tuple<torch::Tensor,torch::Tensor> forward(
 
 template<int D,int S,int ProducerWarps,int InlineCtas=3,bool IndexPrefetch=false> std::vector<int64_t> resource_info(bool overlap,int overlap_variant) {
   const bool inline_overlap=overlap && overlap_variant>=2;
-  auto kernel=overlap ? (inline_overlap ? (overlap_variant>=4 ? (overlap_variant==5 ? draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch,true> : draftattn_hopper_uniform_overlap_bf16<D,IndexPrefetch>) : (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>)) :
+  auto kernel=overlap ? (inline_overlap ? (overlap_variant>=4 ? select_uniform_overlap<D,IndexPrefetch>(overlap_variant) : (overlap_variant==3 ? draftattn_hopper_inline_overlap_bf16<D,true> : draftattn_hopper_inline_overlap_bf16<D>)) :
       (overlap_variant==1 ? draftattn_hopper_overlap_bf16<D,S,true> : draftattn_hopper_overlap_bf16<D,S>)) :
       draftattn_hopper_ws_bf16<D,S,ProducerWarps,InlineCtas,IndexPrefetch>;
   const int dynamic_bytes=inline_overlap ? shared_bytes<D,1>()+sizeof(typename Globals<D>::tile) : shared_bytes<D,S>();
@@ -725,7 +754,7 @@ std::vector<int64_t> resources(torch::Tensor q,int64_t stages,int64_t producer_w
   TORCH_CHECK(props->major==9 && props->minor==0,"SM90 only");
   TORCH_CHECK(q.dim()==4 && (q.size(3)==64 || q.size(3)==128),"D64/D128 required");
   TORCH_CHECK(stages>=1 && stages<=3 && (producer_warps==0 || producer_warps==1 || producer_warps==4),"uncompiled resources requested");
-  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=5 && (overlap || overlap_variant==0),"invalid overlap variant");
+  TORCH_CHECK(overlap_variant>=0 && overlap_variant<=6 && (overlap || overlap_variant==0),"invalid overlap variant");
   TORCH_CHECK(!overlap || (overlap_variant>=2 ? producer_warps==0 && stages==2 : producer_warps==1 && stages>=2),"invalid overlap producer/stages");
   TORCH_CHECK(inline_cta_target==3 || (inline_cta_target==4 && producer_warps==0 && !overlap),"invalid CTA target");
   TORCH_CHECK(!index_prefetch || (producer_warps==0 && (!overlap || overlap_variant>=4) && inline_cta_target==3),"index prefetch requires inline target3 or uniform overlap");
