@@ -89,3 +89,56 @@ warps pass independent mathematical and lifetime gates, but their first paired
 frozen measurements do not beat uniform prefetch. They remain ablations, not
 default improvements. No generation or video-quality claim follows from any of
 these measurements.
+
+## Validated preparation and first complete-path ablations
+
+Remote `hopper_native_da738d9/production_preparation.json` isolates real raw
+BF16 preparation without concurrent Prefix.31 alternating calls give5.2207ms
+original ->2.6652ms vectorized (profiler kernel sums5.2043->2.6547ms). All14
+returned tensors, including original Mean/Max, are bitwise equal at production
+shape. Both allocate4,855,169,024 result/peak-increment bytes: no HBM workspace
+was added or memory reduction invented. Full Racecheck reports0 hazards. Actual
+SASS includes128-bit global loads/stores; scalarized video stores also remain,
+so vector source syntax alone should not be described as all-wide instructions.
+
+`hopper_native_169254a/vector_prefix_attention.json`,19 alternating real-H3
+Attention calls: owned uniform-prefetch81.1749ms -> vector preparation79.4720ms
+(19/19 paired samples faster, median paired saving1.7942ms). Submission-only
+80.9494ms and vector+deferred Prefix80.2241ms are not improvements over vector
+alone. Under the original Prefix-first submission, actual packing compute
+8.254->3.259ms starts13.539->16.888ms after the first GPU launch; Prefix overlap
+6.423->3.068ms hides much of the compute saving. With packing-first submission,
+packing finishes2.941ms, but the Prefix runs2.922->23.316ms and interferes with
+subsequent critical-path work; changing launch order is not an automatic win.
+
+The next tested independent component is FA4 SM90 Dense Prefix, leaving Sparse
+mainloop and routing unchanged. `f620e96/prefix_gate.json` passes10 full-FP32
+dense configurations and dynamic Graph / two-stream checks.
+`fdc9734/fa4_prefix_integrated_gate.json` passes36 complete-executor cases with
+unchanged IDs/Counts.
+
+First31-call complete Attention ablation (`fdc9734/fa4_prefix_attention.json`):
+
+| Sparse backend | Preparation | Prefix / submission | Median ms |
+|---|---|---|---:|
+| owned uniform prefetch | original | Torch Flash / original |81.2497|
+| owned uniform prefetch | vector | Torch Flash / original |79.4904|
+| owned uniform prefetch | original | FA4 SM90 / original |73.7223|
+| owned uniform prefetch | vector | FA4 SM90 / original |71.9264|
+| owned uniform prefetch | vector | FA4 SM90 / deferred |73.4061|
+| cuDNN | original | Torch Flash / original |78.5049|
+| cuDNN | vector | FA4 SM90 / original |70.1139|
+| cuDNN | vector | FA4 SM90 / deferred |68.9208|
+
+Dense BF16 Torch cuDNN669.1201ms (Torch Flash1038.2153ms). These are real full
+Attention measurements, not generation. Owned joint changes reduce latency
+about11.5% versus the paired owned control; the cuDNN combination is a separate
+candidate and its submission-policy winner differs. An independent31-call
+repeat is required before default promotion.
+
+Actual Nsys Prefix is `FlashAttentionForwardSm90` (168regs/thread,164864shared
+bytes,local0), with8.911ms median versus Torch Flash20.158ms in the separate
+component pass. Owned Sparse mainloop47-50ms remains the largest component.
+Bounded traces and timelines preserve these differences rather than assuming
+phase times transfer unchanged between combinations. H100 acceptance, model
+graph admission and complete H3 quality/generation results remain pending.
