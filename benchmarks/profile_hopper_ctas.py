@@ -16,7 +16,7 @@ import torch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from sparse_benchmark_utils import inventory,implicit_prefix_indices,alternating,file_hash,sampled_reference
+from sparse_benchmark_utils import inventory,implicit_prefix_indices,alternating,file_hash,sampled_reference,one_call
 
 
 def summarize_intervals(timing,counts,heads,rows):
@@ -90,13 +90,16 @@ def main():
     for op in calls.values():
         for _ in range(2):result=op();del result
     timings=alternating(calls,args.repeats)
-    intervals={};raw={};cpu_counts=counts.cpu()
+    intervals={};raw={};capture_timings={};cpu_counts=counts.cpu()
     for repeat in range(args.trace_repeats):
         for order in ((0,1) if repeat%2==0 else (1,0)):
-            result=execute(order,True);torch.cuda.synchronize();del result
+            result,call_timing=one_call(lambda:execute(order,True));del result
             timing=workspaces[order].cpu()
             key=f"order{order}_repeat{repeat}"
-            raw[key]=timing;intervals[key]=summarize_intervals(timing,cpu_counts,heads,rows)
+            raw[key]=timing;capture_timings[key]=call_timing
+    # NumPy summaries can keep the GPU idle long enough to change clocks.
+    # Complete the short capture burst before any CPU statistical analysis.
+    for key,timing in raw.items():intervals[key]=summarize_intervals(timing,cpu_counts,heads,rows)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     torch.save(raw,raw_path)
     record={"scope":"separate instrumented scheduling diagnostic, not a new performance winner or hardware-counter profile",
@@ -105,6 +108,7 @@ def main():
             "build":json.loads(args.manifest.read_text()),"script_sha256":file_hash(__file__),
             "occupancy_before":before,"occupancy_after":inventory(),
             "timings":timings,"sampled_fp32_reference":references,"intervals":intervals,
+            "capture_call_timings":capture_timings,
             "raw_intervals":str(raw_path),"raw_intervals_sha256":file_hash(raw_path),
             "diagnostic_to_plain_median_span_ratio":{str(order):timings[f"order{order}_traced"]["median_event_span_ms"]/
                 timings[f"order{order}_plain"]["median_event_span_ms"] for order in (0,1)}}

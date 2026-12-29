@@ -31,6 +31,7 @@ def main():
     record={"scope":"FA4 SM90 BF16 mathematical gate, not full Attention or generation",
             "source":str(root),"commit":revision,"source_sm90_sha256":file_hash(root/"flash_attn/cute/flash_fwd_sm90.py"),
             "block_mask":args.block_mask,"source_mask_sha256":file_hash(root/"flash_attn/cute/mask.py"),
+            "sm90_registers":fa4_options["sm90_registers"],"source_interface_sha256":file_hash(root/"flash_attn/cute/interface.py"),
             "source_diff":subprocess.check_output(["git","-C",str(root),"diff","HEAD","--","flash_attn/cute/flash_fwd_sm90.py"],text=True),
             "occupancy_before":inventory(),"cases":[],"graph_stream":{},"pass":False}
     try:
