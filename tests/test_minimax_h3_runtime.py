@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -17,7 +18,34 @@ from anemoi.models.minimax_h3.runtime import (
     EvalTimer,
     OffloadTransferTimer,
     _load_local_components,
+    _decode_blocks,
 )
+
+
+class DecodeBlockContractTests(unittest.TestCase):
+    def test_packed_rows_are_unpacked_before_the_current_vae_decoders(self):
+        from unittest.mock import Mock
+
+        decode=SimpleNamespace(inputs=[SimpleNamespace(name="latents")])
+        after=object();combined=object();factory=Mock(return_value=combined)
+        modules={
+            "diffusers.modular_pipelines.minimax_h3.modular_blocks_minimax_h3":
+                SimpleNamespace(MiniMaxH3DecodeStep=lambda:decode),
+            "diffusers.modular_pipelines.minimax_h3.decoders":
+                SimpleNamespace(MiniMaxH3AfterDenoiseStep=lambda:after),
+            "diffusers.modular_pipelines.modular_pipeline":
+                SimpleNamespace(SequentialPipelineBlocks=SimpleNamespace(from_blocks_dict=factory)),
+        }
+        with patch.dict(sys.modules,modules):
+            self.assertIs(_decode_blocks(),combined)
+        factory.assert_called_once_with({"after_denoise":after,"decode":decode})
+
+    def test_older_decode_block_already_consuming_packed_metadata_is_retained(self):
+        decode=SimpleNamespace(inputs=[SimpleNamespace(name="num_latent_frames")])
+        modules={"diffusers.modular_pipelines.minimax_h3.modular_blocks_minimax_h3":
+                 SimpleNamespace(MiniMaxH3DecodeStep=lambda:decode)}
+        with patch.dict(sys.modules,modules):
+            self.assertIs(_decode_blocks(),decode)
 
 
 class _Pipeline:

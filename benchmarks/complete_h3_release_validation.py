@@ -7,6 +7,7 @@ Every child writes independent artifacts; failed phases are never retried here.
 import argparse
 from collections import Counter
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -45,14 +46,20 @@ def decode(run,label):
     pointers=read(run/"runtime_paths.json");config=read(run/"run_config.json")
     sys.path[:0]=[pointers["anemoi_pythonpath"],pointers["diffusers_pythonpath"]]
     os.environ["H3_MODEL_ROOT"]=config["checkpoint"]
-    from anemoi.models.minimax_h3.runtime import decode_and_export
+    # Denoising keeps its frozen runtime. Export fixes belong to this checked
+    # out controller, without editing or silently replacing the model snapshot.
+    decoder_source=Path(__file__).resolve().parents[1]/"anemoi/models/minimax_h3/runtime.py"
+    spec=importlib.util.spec_from_file_location("anemoi_release_decoder",decoder_source)
+    decoder=importlib.util.module_from_spec(spec);spec.loader.exec_module(decoder)
     output=run/"release_media";output.mkdir(exist_ok=False)
     latent=run/"denoised_state.pt"
     artifact=torch.load(latent,map_location="cpu",weights_only=True)
     results={"candidates":{label:{}}}
     start=time.perf_counter()
-    decode_and_export({label:artifact},results,output,label)
+    decoder.decode_and_export({label:artifact},results,output,label)
     save_new(output/"decode_process.json",dict(wall_s_including_vae_loading=time.perf_counter()-start,
+                                              decoder_source=str(decoder_source),
+                                              decoder_source_sha256=hashlib.sha256(decoder_source.read_bytes()).hexdigest(),
                                               latent_sha256=hashlib.sha256(latent.read_bytes()).hexdigest()))
 
 

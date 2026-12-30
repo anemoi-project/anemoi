@@ -266,6 +266,23 @@ def _probe_video(path: Path) -> dict[str, Any]:
         }
 
 
+def _decode_blocks():
+    """Include official unpacking when DecodeStep expects unpacked VAE latents."""
+    from diffusers.modular_pipelines.minimax_h3.modular_blocks_minimax_h3 import (
+        MiniMaxH3DecodeStep,
+    )
+
+    blocks = MiniMaxH3DecodeStep()
+    if "num_latent_frames" not in {item.name for item in blocks.inputs}:
+        from diffusers.modular_pipelines.minimax_h3.decoders import MiniMaxH3AfterDenoiseStep
+        from diffusers.modular_pipelines.modular_pipeline import SequentialPipelineBlocks
+
+        blocks = SequentialPipelineBlocks.from_blocks_dict(
+            {"after_denoise": MiniMaxH3AfterDenoiseStep(), "decode": blocks}
+        )
+    return blocks
+
+
 def decode_and_export(
     latent_artifacts: dict[str, dict[str, Any]],
     results: dict[str, Any],
@@ -274,14 +291,11 @@ def decode_and_export(
 ) -> None:
     """Decode a single candidate; cross-candidate metrics use compare_outputs."""
 
-    from diffusers.modular_pipelines.minimax_h3.modular_blocks_minimax_h3 import (
-        MiniMaxH3DecodeStep,
-    )
     from diffusers.utils.export_utils import encode_video
 
     if len(latent_artifacts) != 1:
         raise ValueError("the compact demo decoder accepts one candidate per process")
-    decode_pipe = MiniMaxH3DecodeStep().init_pipeline(_model_root())
+    decode_pipe = _decode_blocks().init_pipeline(_model_root())
     _load_local_components(decode_pipe, ["vae", "audio_vae"])
     decode_pipe.vae.to("cuda")
     decode_pipe.audio_vae.to("cuda")
