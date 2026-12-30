@@ -17,7 +17,9 @@ from validate_integrated_sparse import mathematical_reference
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--head-dimension",type=int,choices=(64,128),default=128)
     args=parser.parse_args()
+    dimension=args.head_dimension
     if args.output.exists():raise FileExistsError(args.output)
     from anemoi.layers.attention.mpa import executor
     from anemoi.layers.attention.mpa.backends import native_sparse
@@ -43,7 +45,7 @@ def main():
     with patch.object(native_sparse,"cudnn_sparse_attention",sparse), \
          patch.object(executor,"_route_sm89_probability",capture):
         for prefix in (0,1,64,65,129,1415):
-            inputs=[torch.randn(1,prefix+1008,2,128,device="cuda",dtype=torch.bfloat16)*.1 for _ in range(3)]
+            inputs=[torch.randn(1,prefix+1008,2,dimension,device="cuda",dtype=torch.bfloat16)*.1 for _ in range(3)]
             for block in range((prefix+63)//64):
                 inputs[2][:,block*64:min(prefix,(block+1)*64)]+=block*3
             layout=materialize_ragged_2d_layout("cuda:0",frames=1,height=24,width=42,logical_block=64)
@@ -56,7 +58,7 @@ def main():
                 with patch.dict(os.environ,{"ANEMOI_SPARSE_BACKEND":"auto"}):
                     actual=executor.execute_ragged_attention(*inputs,**kwargs)
                 final_route=route_holder["route"]
-                item=dict(prefix=prefix,maxpool_weight=weight,
+                item=dict(dimension=dimension,prefix=prefix,maxpool_weight=weight,
                           exact_ids_counts=all(torch.equal(a,b) for a,b in zip(legacy_route,final_route)),
                           fp32_pass=torch.allclose(actual.float(),expected,atol=.08,rtol=.02),
                           max_abs=(actual.float()-expected).abs().max().item())
@@ -64,7 +66,7 @@ def main():
                 if not item["exact_ids_counts"] or not item["fp32_pass"]:raise AssertionError(item)
                 print(json.dumps(item),flush=True)
         kwargs=dict(options,prefix_tokens=65,maxpool_weight=.2)
-        inputs=[torch.randn(1,1073,2,128,device="cuda",dtype=torch.bfloat16)*.1 for _ in range(3)]
+        inputs=[torch.randn(1,1073,2,dimension,device="cuda",dtype=torch.bfloat16)*.1 for _ in range(3)]
         def run(tensors=inputs):return executor.execute_ragged_attention(*tensors,**kwargs)
         with patch.dict(os.environ,{"ANEMOI_SPARSE_BACKEND":"auto"}):
             for _ in range(3):run()
@@ -92,7 +94,7 @@ def main():
                               outputs_distinct=not torch.equal(first,second))
             if not all(stream_check.values()):raise AssertionError(stream_check)
     result=dict(scope="default optimized complete Attention, exact Router, FP32, dynamic full-pipeline CUDA Graph and streams; not model generation",
-                cases=records,graph=graph_check,streams=stream_check,actual_cudnn_python_calls=calls,
+                head_dimension=dimension,cases=records,graph=graph_check,streams=stream_check,actual_cudnn_python_calls=calls,
                 no_owned_native_library_loaded=not any("draftattn_hopper_native" in str(x) for x in torch.ops.loaded_libraries),
                 provenance=provenance(ROOT),occupancy_before=before,occupancy_after=inventory())
     if not calls or not result["no_owned_native_library_loaded"]:raise AssertionError("wrong sparse backend")
