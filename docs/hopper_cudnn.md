@@ -31,8 +31,10 @@ export ANEMOI_HOPPER_CONFIG="$PWD/build/hopper/runtime.json"
 The installer was exercised from source with SM90a code generation on a5090
 host, GPUs hidden, CUDA12.8, against existing isolated Python dependencies.
 This caught and fixed disabled BF16 implicit conversions; all three libraries
-compile and configure successfully. Fresh CUDA12.9 H200 build/GPU validation
-is queued after model timing. This is not a claim of a pristine from-empty
+compile and configure successfully. A separate complete CUDA12.9 H200 source
+installation also passes the default integrated GPU gate, BSA Output/LSE and
+dynamic Graph/two-stream gates. D64 and D128 each pass12 integrated mathematical
+cases plus full-pipeline Graph/stream isolation. This is not a claim of a pristine from-empty
 Python environment installation. If PyPI is unavailable, standard `PIP_NO_INDEX`
 and `PIP_FIND_LINKS` can point at the exact cached wheels.
 
@@ -96,13 +98,14 @@ LSE. Padding values are finite and safely initialized by the original packer.
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python benchmarks/validate_hopper_release.py --output /new/release_gate.json
+CUDA_VISIBLE_DEVICES=0 python benchmarks/validate_hopper_release.py --head-dimension 64 --output /new/release_d64_gate.json
 CUDA_VISIBLE_DEVICES=0 python benchmarks/validate_native_sparse.py --dtype bf16 --output /new/bsa_gate.json
 CUDA_VISIBLE_DEVICES=0 python benchmarks/validate_native_sparse_graph.py --dtype bf16 --output /new/bsa_graph.json
 ```
 
 The default profile passes12 integrated Prefix/Pooling mathematical cases,
 exact IDs/Counts checks, full-pipeline Graph replay with changing routing and
-two-stream bitwise isolation. Final CPU regression:263 passed,34 skipped,184 subtests (GPU cases skipped
+two-stream bitwise isolation. Final CPU regression:265 passed,34 skipped,184 subtests (GPU cases skipped
 with devices hidden).
 SM120 auto-versus-legacy passes six FP16/BF16 Prefix cases bitwise and makes
 zero cuDNN calls. The existing BSA gates cover empty rows, poisoned metadata,
@@ -175,15 +178,76 @@ Canonical H3 settings remain unchanged:1344x768,362 internal/358 delivered frame
 seed43,49 updates,8 Dense warmup, final Dense48/49, current pooling/verifier and
 fixed thresholds. A10-update pilot is not a full-generation result.
 
-The final full49-update Relay cuDNN run completed and recorded1,950 actual
-Sparse backend calls,261 ACCEPT/129 REJECT layer-block decisions (66.92%
-acceptance) and80.93GiB peak allocated memory. Denoising wall time is1971.838s.
-Its matched Dense reference, decoding and GPU quality
-validation are pending. No full-generation speedup or video-quality conclusion
-is established yet. The Sparse run enables first-use diagnostics; its Dense
-reference uses native H3 Torch Flash and has no such diagnostics, so any ensuing
-generation ratio must retain that limitation. Full-model FA4 Dense is unverified. Historical pilots failed to establish a generation gain.
-H100 hardware, SM100 hardware and other model cases remain unvalidated.
+The complete49-update Relay cuDNN and matched native Dense runs have finished:
+
+| Model scope | Final cuDNN Sparse | Native H3 Dense |
+|---|---:|---:|
+| Full49-update denoising wall time |1971.838s|3023.548s|
+| Peak allocated GPU memory |80.934GiB|75.286GiB|
+
+The denoising ratio is **1.533x**, including verifier, rejection/replay,
+communication and synchronization. It excludes model loading and VAE decoding;
+it is not derived from the8.797x captured-input Attention ratio. The Sparse run
+records1,950 actual cuDNN calls,261 ACCEPT/129 REJECT layer-block decisions
+(66.92% acceptance), and129 replayed blocks. The checked update sequence is
+warmup1–8, middle9–47, Dense tail48/49 with no tail verification. Both runs have
+identical initial AV noise; run configuration differences are only run
+identifier and Sparse-versus-Dense variant.
+
+The Sparse run enables first-use diagnostics; Dense has no such diagnostics.
+The server is shared and Dense uses **native H3 Torch Flash**, not optimized
+full-model FA4. Thus1.533x is an exploratory same-case result with that
+denominator, not H100 acceptance or proof against the fastest full-model Dense.
+The projection/normalization/RoPE-inclusive profile retains stage boundaries.
+Recorded core event totals include Sparse128.726s, LR verifier14.514s, Dense
+replay671.729s and Dense warmup/tail520.818s; these are profiled event spans, not
+hardware utilization counters or a disjoint additive E2E decomposition.
+
+Both videos export358 delivered frames at1344x768/24FPS from362 requested
+internal frames. All delivered encoded RGB frames were evaluated on GPU:
+
+| Sparse versus Dense metric | Value |
+|---|---:|
+| PSNR |18.428dB|
+| SSIM |0.719916|
+| LPIPS AlexNet |0.218891|
+| Audio numeric relative L2 |0.682432|
+| Audio numeric SNR |3.319dB|
+
+These values do **not** establish lossless or unchanged quality. They compare
+the complete Sparse method with Dense, not two Sparse backends. The earlier
+BF16 owned pilot matches the first20 cuDNN decisions (8 ACCEPT/12 REJECT), but
+a complete49-update old-Sparse quality baseline is absent. Do not attribute all
+Sparse–Dense differences to cuDNN or claim full old/new quality equivalence.
+Audio is a start-aligned AAC numeric comparison at32kHz; perceptual audio
+quality is unmeasured. PSNR uses aggregate RGB MSE; SSIM uses valid11x11
+Gaussian windows/sigma1.5; LPIPS0.1 AlexNet runs at original resolution.
+
+Export uses the frozen Diffusers implementation's official
+`MiniMaxH3AfterDenoiseStep` before its unpacked-latent DecodeStep. The original
+failed export and logs are preserved. This fixes the export boundary without
+changing denoised latents or any generation setting; both arms use the same
+decoder fix. See [full model evidence](evidence/h3_release_validation.json)
+and [runtime/export provenance](evidence/h3_release_provenance.json).
+
+For repeat quality validation, use the isolated H3 evaluation environment with
+lpips0.1.4, av13.1.0, torchvision0.24.1+cu128 and the recorded Torch build.
+`complete_h3_release_validation.py` queues prepared runs on an idle GPU, exports
+and checks full49-update/tail policy. Its `TORCH_HOME` must already contain
+`hub/checkpoints/alexnet-owt-7be5be79.pth`, SHA256
+`7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02`;
+the quality gate refuses an unverified/absent cache rather than downloading.
+
+| Architecture | Default | Verified scope |
+|---|---|---|
+| H200 SM90 |Optimized cuDNN BF16 Q64, D64/D128|Source installation, mathematical/LSE/Graph/streams, real Attention and full Relay run|
+| H100 SM90 |Same admitted cuDNN path|Hardware acceptance pending; H200 times are not H100 measurements|
+| RTX5090 SM120 |Original Anemoi|Six FP16/BF16 auto/legacy bitwise cases, no cuDNN calls; historical real-input performance retained|
+| B200 SM100 |Historical behavior; explicit adapters experimental|Actual hardware unverified|
+
+H100, SM100, other model cases, matched BF165090 efficient-Dense comparison and
+fastest full-model FA4 Dense remain unvalidated. The earlier mainloop work and
+historical pilots are retained as evidence, not promoted as generation wins.
 
 Detailed history and rejected candidates: [cross-architecture audit](cross_architecture_audit.md)
 and [execution audit](hopper_execution_audit.md). Large captures, weights, input

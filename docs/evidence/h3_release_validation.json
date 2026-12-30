@@ -1,0 +1,99 @@
+{
+  "scope": "complete49-update unchanged H3; denoise includes verification/replay/communication/sync; H200 only",
+  "sparse_run": "/data/zhouxiaoling/anemoi-native-sparse-20261228/h3/release_cudnn_full_v1",
+  "dense_run": "/data/zhouxiaoling/anemoi-native-sparse-20261228/h3/release_dense_full_v1",
+  "config_differences": [
+    "run",
+    "variant"
+  ],
+  "initial_av_noise_equal": true,
+  "sparse_denoise_wall_s": 1971.8382232389413,
+  "dense_denoise_wall_s": 3023.548170194961,
+  "denoise_speedup": 1.5333652297440918,
+  "decisions": {
+    "REJECT": 129,
+    "ACCEPT": 261
+  },
+  "dense_backend": "intentional torch SDPA FLASH_ATTENTION for identical Dense components; never Sparse fallback",
+  "fastest_full_model_fa4_dense_reference_verified": false,
+  "measurement_note": "shared-server exploration with native H3 Dense reference; not H100 acceptance or proof against optimized full-model FA4 Dense",
+  "accept_rate": 0.6692307692307692,
+  "native_cudnn_calls": 1950,
+  "peak_allocated_GiB": 80.9344277381897,
+  "internal_frames": 362,
+  "dense_peak_allocated_GiB": 75.28563642501831,
+  "dense_denoiser_scheduler_cuda_s": 3023.15217578125,
+  "sparse_attention_cuda_s_by_rank": [
+    {
+      "warmup_hr_dense:dense:qkv_projection": 15.639723387718215,
+      "warmup_hr_dense:dense:qk_normalization": 3.998285373687743,
+      "warmup_hr_dense:dense:rope": 11.014185015678398,
+      "warmup_hr_dense:dense:core": 417.22473773193366,
+      "warmup_hr_dense:dense:output_projection_including_tp_reduce": 4.670535957336421,
+      "warmup_hr_dense:dense:including_qkv_and_output": 452.55351770019485,
+      "shared_hr_sparse:sparse:qkv_projection": 74.608441854477,
+      "shared_hr_sparse:sparse:qk_normalization": 19.261231219291677,
+      "shared_hr_sparse:sparse:rope": 53.18647190952319,
+      "shared_hr_sparse:sparse:core": 128.72621286010724,
+      "shared_hr_sparse:sparse:output_projection_including_tp_reduce": 25.182840104103114,
+      "shared_hr_sparse:sparse:including_qkv_and_output": 300.99725970458985,
+      "lr_dense_block_layer:lr_dense:qkv_projection": 5.571809023618713,
+      "lr_dense_block_layer:lr_dense:qk_normalization": 1.392198303997515,
+      "lr_dense_block_layer:lr_dense:rope": 4.107896445453171,
+      "lr_dense_block_layer:lr_dense:core": 14.51379071331026,
+      "lr_dense_block_layer:lr_dense:output_projection_including_tp_reduce": 1.8254780477285384,
+      "lr_dense_block_layer:lr_dense:including_qkv_and_output": 27.43977262496943,
+      "hr_dense_block_replay:dense:qkv_projection": 24.92491010570532,
+      "hr_dense_block_replay:dense:qk_normalization": 6.445956194400795,
+      "hr_dense_block_replay:dense:rope": 17.8438582019806,
+      "hr_dense_block_replay:dense:core": 671.7287293701166,
+      "hr_dense_block_replay:dense:output_projection_including_tp_reduce": 7.574181497573857,
+      "hr_dense_block_replay:dense:including_qkv_and_output": 728.5273742675793,
+      "tail_hr_dense:dense:qkv_projection": 3.8888541498184206,
+      "tail_hr_dense:dense:qk_normalization": 0.9942194905281072,
+      "tail_hr_dense:dense:rope": 2.735469181060791,
+      "tail_hr_dense:dense:core": 103.59328845214846,
+      "tail_hr_dense:dense:output_projection_including_tp_reduce": 1.1594847059249875,
+      "tail_hr_dense:dense:including_qkv_and_output": 112.3728201904297
+    }
+  ],
+  "sparse_communication_cuda_s_by_rank": [
+    {}
+  ],
+  "rejected_layer_blocks": 129,
+  "replay_count": 129,
+  "dense_tail_updates": [
+    48,
+    49
+  ],
+  "effective_update_policy_checked": true,
+  "delivered_frames": 358,
+  "H100_acceptance": "pending",
+  "quality": {
+    "scope": "all delivered encoded RGB frames; GPU FP32 metrics; AAC numeric comparison, no perceptual audio claim",
+    "frames": 358,
+    "width": 1344,
+    "height": 768,
+    "psnr_db": 18.428255801863532,
+    "exact_video_pixels": false,
+    "ssim": 0.7199158160713132,
+    "lpips_alex": 0.21889082875165194,
+    "ssim_definition": "RGB, range1, valid11 Gaussian sigma1.5; mean over all frames",
+    "lpips_definition": "AlexNet pretrained0.1, original resolution, normalize=True; all frames",
+    "audio": {
+      "sample_rate": 32000,
+      "channels": 2,
+      "compared_samples": 478208,
+      "delivered_samples": [
+        478208,
+        478208
+      ],
+      "alignment": "start-aligned common samples; no searched shift",
+      "relative_l2": 0.682431662820637,
+      "snr_db": 3.31881662774629
+    },
+    "gpu": "NVIDIA H200 NVL",
+    "torch": "2.9.1+cu128",
+    "alexnet_sha256": "7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02"
+  }
+}

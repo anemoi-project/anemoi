@@ -1,0 +1,232 @@
+{
+  "release_cudnn_full_v1": {
+    "runtime_commit": "df66c8852b9c5631e2eb8c9ec09c781117e7ccd2",
+    "native_extensions": {
+      "_cuda_attention.cpython-312-x86_64-linux-gnu.so": "561ece1f6ac90d8824099d6c3dd5d43d78ee11d8205f6f6ae9abc82a7afe66bb"
+    },
+    "backend": "hopper_cudnn",
+    "preparation": "native",
+    "versions": {
+      "nvidia-cudnn-frontend": "1.35.1",
+      "nvidia-cutlass-dsl": "4.9.1",
+      "apache-tvm-ffi": "0.1.11"
+    },
+    "torch_version": "2.9.1+cu128",
+    "actual_sparse_mainloop": "cudnn",
+    "native_sparse_calls": 1950,
+    "dense_sdpa_dispatches": {
+      "[\"torch.bfloat16\", [1, 56, 209, 128], [1, 56, 209, 128], [1, 56, 209, 128]]": {
+        "dtype": "torch.bfloat16",
+        "query_shape": [
+          1,
+          56,
+          209,
+          128
+        ],
+        "key_shape": [
+          1,
+          56,
+          209,
+          128
+        ],
+        "calls": 98,
+        "flash_enabled": true,
+        "cudnn_enabled": false
+      },
+      "[\"torch.bfloat16\", [1, 56, 109271, 128], [1, 56, 109271, 128], [1, 56, 109271, 128]]": {
+        "dtype": "torch.bfloat16",
+        "query_shape": [
+          1,
+          56,
+          109271,
+          128
+        ],
+        "key_shape": [
+          1,
+          56,
+          109271,
+          128
+        ],
+        "calls": 1145,
+        "flash_enabled": true,
+        "cudnn_enabled": false
+      },
+      "[\"torch.bfloat16\", [1, 56, 8477, 128], [1, 56, 8477, 128], [1, 56, 8477, 128]]": {
+        "dtype": "torch.bfloat16",
+        "query_shape": [
+          1,
+          56,
+          8477,
+          128
+        ],
+        "key_shape": [
+          1,
+          56,
+          8477,
+          128
+        ],
+        "calls": 1950,
+        "flash_enabled": true,
+        "cudnn_enabled": false
+      }
+    },
+    "hopper_artifacts": {
+      "peripheral": {
+        "manifest": "/data/zhouxiaoling/anemoi-native-sparse-20261228/evidence/hopper_native_da738d9/peripheral_build.json",
+        "manifest_sha256": "2e5b5ada36e62ba12d3009fc25874dc7b83079e24721acf5e209af3a1b73af72",
+        "library": "/data/zhouxiaoling/anemoi-native-sparse-20261228/builds/hopper_peripherals_da738d9/draftattn_hopper_peripherals_b80acba8bcbb.so",
+        "library_sha256": "ae89ff7b9d253ed89f0d731864b64fdb16eedade0d8a0a4725cfd30a7c92437a"
+      },
+      "router": {
+        "manifest": "/data/zhouxiaoling/anemoi-native-sparse-20261228/evidence/hopper_router_bc2a7da/build.json",
+        "manifest_sha256": "45ba49c9fc08b1031a8d3298ab139edaa2b670e59bdb1cef66eb4138c578ddd1",
+        "library": "/data/zhouxiaoling/anemoi-native-sparse-20261228/builds/hopper_router_bc2a7da/draftattn_hopper_router_1e1e482f014c.so",
+        "library_sha256": "9c43e5f4f00fd3523cc4e65e3306171b67be0e83097a3afeb98f94be110e2bfa"
+      }
+    },
+    "fa4_prefix_source": {
+      "root": "/data/zhouxiaoling/anemoi-native-sparse-20261228/external/flash_attention_sm90_blockmask_v1",
+      "commit": "928cdea0aaa96ea99a366109cc64d4207a69b84d",
+      "files": {
+        "flash_attn/cute/__init__.py": "5124e6684308ca55743363bb488ef12bf49c1e2253d1be19deba8a035df12a43",
+        "flash_attn/cute/ampere_helpers.py": "cadac170a7da379e27c36d044360480d710cfa88d082dad2b9decd58e4847111",
+        "flash_attn/cute/autotune.py": "cc74d77e25bdce685d590205defe848bb6ecda88ddd65e26ef70b0bc8bf97bfc",
+        "flash_attn/cute/barrier.py": "b75bde2eb22441f704f21f20310570a030b7fc22dcda01c889bd2d55dbf27588",
+        "flash_attn/cute/bench_utils.py": "5bd0302c4cd4cd2c3b7e8b1d01eb49d546475d06897678f5543ea2e0172aae84",
+        "flash_attn/cute/benchmark.py": "43bb07eb55d46a402abab8c50984eb39d4cf8f19a11ad79cd0291919614a9101",
+        "flash_attn/cute/benchmark_flash_attention_fp8.py": "c170cce07111a1407af0b83863e94f071aeb27def54c2e172030ec968a751199",
+        "flash_attn/cute/blackwell_helpers.py": "605c6b642c091c889f1ccc866b1b1222c02c6a8aabaf49b4f43006065c406608",
+        "flash_attn/cute/block_info.py": "9b851a1658b826c8b5d6acf1a28c2761e740dca7d161bd7248cff4330a217dff",
+        "flash_attn/cute/block_sparse_utils.py": "ea126e3f9e22daface499c50668983e8353ca17ce4e252236f479df6ede1eec0",
+        "flash_attn/cute/block_sparsity.py": "62165177ed5bc0698c82eaa2384f31ef933549b6bc788b59d9dd6221bea1b858",
+        "flash_attn/cute/blockscaled_utils.py": "71c68a140072369ff3a6ab13e5887d56666f34bedab24e992b28e86442a64f4d",
+        "flash_attn/cute/bwd_accum_tile.py": "600b81fe8e49d14b4775b0f2fadea2a59607e167f4e5ecdec53b3d45d4e841ee",
+        "flash_attn/cute/cache_utils.py": "8d9e645b39169a9b4863f5521debb1522d2d588bc16410ff63891b8800188a73",
+        "flash_attn/cute/compat.py": "be34f92a9358bb130d9b864c3ec91441ed0f8cca2068ab2cda8f88e4b2f591e0",
+        "flash_attn/cute/compute_block_sparsity.py": "5820f8c99318628d60556691e50ed9d1af37a3981cef53557f6bf7f834325779",
+        "flash_attn/cute/config.py": "fb050be94a5ae40d46c4c07313a184702b613ef3e21cdb373338da5ac72ddf48",
+        "flash_attn/cute/copy_utils.py": "bbb9c9aa08521a1f466e640dd106fa20113129f99e6a8f81afe49bae7abf64dd",
+        "flash_attn/cute/cu_blocks_kernel.py": "4b21c94dbd5443711a2c119d11b20f68fc9ab205a4795d12bfd053447868c83d",
+        "flash_attn/cute/cute_dsl_ptxas.py": "21f0674c9f5a99d7c339092e49d5822d387b0a4673888becff1ac073cb5ac619",
+        "flash_attn/cute/cute_dsl_utils.py": "36f81f1ceaae2c6dd49b7d5d00a3b51bfd3333359fd2e6afcdbd186fbbb1a765",
+        "flash_attn/cute/fa_logging.py": "bc71edfa4b1cb7af64b78def09e790ff4c6fe64ab4fcf8e3d9699f44e8d3c0a0",
+        "flash_attn/cute/fast_math.py": "7e5f822bf4d0ba36967558f3ae9a1408b410cb726c31222cd61703569d1be738",
+        "flash_attn/cute/flash_bwd.py": "cd622abf762e1cacda92baaa72e554af6b4625ea6ad581011be0df3470e60d0c",
+        "flash_attn/cute/flash_bwd_mla_dk_sm100.py": "ba0539072b8ce71ee7096f0ff0d41c7e79930b19fe4ed255e68d011bd327a8db",
+        "flash_attn/cute/flash_bwd_mla_dq_dqv_sm100.py": "a883bb98da93f35773503e79a2d0daa54a89435860c1fc91de3720fa3710e222",
+        "flash_attn/cute/flash_bwd_mla_dq_dqv_sm100_h64.py": "12157a3992dea9c20317f39a5fd7625080605b8d6cff898b070eb11cc2a5c504",
+        "flash_attn/cute/flash_bwd_mla_sm100.py": "12b1877059d518a280ffc92701c6e8777843a37cb0284cde0a32dd57a8bd896f",
+        "flash_attn/cute/flash_bwd_postprocess.py": "5d218d61315e0ee10c53c62132e7acf6cec2753807fbe43e3f6f1d7a534e79dd",
+        "flash_attn/cute/flash_bwd_preprocess.py": "f31922a9ecb817923038db3addcd83a9486a8bfba2b0d74be6ee23f42256e704",
+        "flash_attn/cute/flash_bwd_sm100.py": "c6c6d69c82daaaeb4d655558c089147f6bcf47acb7741a4907276c12319ca51b",
+        "flash_attn/cute/flash_bwd_sm120.py": "1681ee0bc6ccf2271afdc3d481cd0a0291457e55df898bd1efe0832302e4b4fe",
+        "flash_attn/cute/flash_bwd_sm90.py": "af566b90879c4e749e7f396849d1b2c5dcd564829306e6511be78c8e50c40ebd",
+        "flash_attn/cute/flash_fwd.py": "ef49c7c30f086b0a8108cc9b69cded14c642d6a3995b657c07ecf6ab9d92b28e",
+        "flash_attn/cute/flash_fwd_combine.py": "df451a3c230a1040913dc49f442e5bce199934e19050915c85c3136b67c50688",
+        "flash_attn/cute/flash_fwd_decode_sm100.py": "615e815c99613814c43d730d39552d65c2cf89af66e6eab684841fdcfa175cbe",
+        "flash_attn/cute/flash_fwd_hd512_sm100.py": "40f9e7cfe19be8e0d339c83df13b7eccdc8e91a806612a986d817f8cf680094b",
+        "flash_attn/cute/flash_fwd_hd512_sm120.py": "35bbf19711daab33886e3d22d8acb32e07bf8f80288e52d22b77e89c8f238245",
+        "flash_attn/cute/flash_fwd_mla_1cta_kb64_sm100.py": "777393e10ee3fe6076535237cde5197e2802b92ab97872905c71820b5551b46f",
+        "flash_attn/cute/flash_fwd_mla_1cta_sm100.py": "e59ab6cc394a848be2beb7227b91818fa3f32db215ec2bde29db8a41d535b361",
+        "flash_attn/cute/flash_fwd_mla_sm100.py": "7806265eb1e191d34a2b364a32a7d14d33fbdd6ed0468268c447afe36291b2bf",
+        "flash_attn/cute/flash_fwd_sm100.py": "bed360e5f5c082c18fbc948c76ad362cd481eff165ca6336ebfad4a1de05a61a",
+        "flash_attn/cute/flash_fwd_sm120.py": "0a30875470c1c6f9e68ff8fe380b142dae6a6710b0aa92908c859d328393d697",
+        "flash_attn/cute/flash_fwd_sm90.py": "b4a12a4637c961f860254ee90e63504f6c546b9ac7ec15b425926b2f6fd4c20f",
+        "flash_attn/cute/interface.py": "78ea5288a9967eb386568d3cddfa92ca38048a45971b7e262a5db8c67a0eff1c",
+        "flash_attn/cute/mask.py": "e6d93ce8be701f70f4c2a0932f2ff1fd642132d6dfc850c5b08c497b4f7bc1b3",
+        "flash_attn/cute/mma_sm100_desc.py": "a332e695819c5517bcaa2399c4f8dc2b60cc1d50d52707554a48c3d761784c62",
+        "flash_attn/cute/named_barrier.py": "15fc3a948333814e6c2c1742de942a94b6003d60bd5ea8e75cd201c9aa495fff",
+        "flash_attn/cute/pack_gqa.py": "d16872ebd42ce95e6a63e7b212530a618d571087ac3e6093ab3fad52fe86afa4",
+        "flash_attn/cute/paged_kv.py": "5e5acac1bc7645df7c97331fa4c32b41317630756965456233d43cb726f70e70",
+        "flash_attn/cute/pipeline.py": "16a276487d7d0cb2c90a2f451ad482939b9faaaaa1453e43a1fcc7b73a187337",
+        "flash_attn/cute/prepare_scheduler.py": "7f17988a3c9e4445249081ce676e10c8cf384a492ae941b27a30fece79f5d955",
+        "flash_attn/cute/seqlen_info.py": "e1250a04aa257dd4b83239c1ddcb6949bfe83f7ab8080d758eca3d43a590e591",
+        "flash_attn/cute/sm90_config_search.py": "bd0ed6094e9fc48de587098f9b05bccbdd5f450b70d3500759a48b5d436cff9c",
+        "flash_attn/cute/softmax.py": "9fc2084889c45fadfb2930152a8fe2bc45f25fdf1f2edac9d3a59f7da194bf03",
+        "flash_attn/cute/tensormap_utils.py": "f7e8575a6f9cfbb2d78b00f6a06e60c872a98427e9aea94c2bbdec7b7a079c9e",
+        "flash_attn/cute/testing.py": "98ef40f06ddea3b508a216debdadb731af37df1e3dc04a0e352286c6e29826e9",
+        "flash_attn/cute/tile_scheduler.py": "2ce2c6072ee6dcb0dc1a97a726f1601379e8a148d2194bbfecf38edfb6a181e3",
+        "flash_attn/cute/topk_gather_kv.py": "a75ec1fb7c857f7fd004d77e4d92c362db9a50732a0627bab3c61de00e674588",
+        "flash_attn/cute/utils.py": "a8dab8b26c7c8a68e7787ffc250f573d718bd2df22768c4d9c492c6da3977260"
+      }
+    },
+    "decode": {
+      "candidates": {
+        "cuDNN": {
+          "decode": {
+            "resident_mib": 10528.7,
+            "gpu_s": 35.57959,
+            "wall_s": 44.633062,
+            "peak_allocated_mib": 21372.3,
+            "encode_wall_s": 9.050877,
+            "output": "/data/zhouxiaoling/anemoi-native-sparse-20261228/h3/release_cudnn_full_v1/release_media/cuDNN_1344x768_14.92s_24fps.mp4",
+            "delivered_frames": 358,
+            "duration_s": 14.916666666666666,
+            "audio_sampling_rate": 32000,
+            "media_probe": {
+              "frames": 358,
+              "fps": 24.0,
+              "width": 1344,
+              "height": 768,
+              "audio_streams": 1
+            }
+          }
+        }
+      }
+    },
+    "decode_process": {
+      "wall_s_including_vae_loading": 74.0447912258096,
+      "decoder_source": "/data/zhouxiaoling/anemoi-native-sparse-20261228/worktrees/hopper-release-decode-v2/anemoi/models/minimax_h3/runtime.py",
+      "decoder_source_sha256": "3753a9f651b410f3db8334f71efd1be303e0b3c50765c057cdff2b5d68effa04",
+      "latent_sha256": "2540923b9920f27caccb9cc5c4d87aee4a928730c27c5fad15dff81eb001367a"
+    },
+    "config_sha256": "24980af553d19259458b270187822e652f53f9400feaa5c1f786395268f880f4"
+  },
+  "release_dense_full_v1": {
+    "runtime_commit": "df66c8852b9c5631e2eb8c9ec09c781117e7ccd2",
+    "native_extensions": {
+      "_cuda_attention.cpython-312-x86_64-linux-gnu.so": "561ece1f6ac90d8824099d6c3dd5d43d78ee11d8205f6f6ae9abc82a7afe66bb"
+    },
+    "backend": "legacy",
+    "preparation": "legacy",
+    "versions": {
+      "nvidia-cudnn-frontend": "1.35.1",
+      "nvidia-cutlass-dsl": "4.9.1",
+      "apache-tvm-ffi": "0.1.11"
+    },
+    "torch_version": "2.9.1+cu128",
+    "hopper_artifacts": {},
+    "fa4_prefix_source": null,
+    "decode": {
+      "candidates": {
+        "Dense": {
+          "decode": {
+            "resident_mib": 10528.7,
+            "gpu_s": 31.02708,
+            "wall_s": 38.940785,
+            "peak_allocated_mib": 21372.3,
+            "encode_wall_s": 7.911149,
+            "output": "/data/zhouxiaoling/anemoi-native-sparse-20261228/h3/release_dense_full_v1/release_media/Dense_1344x768_14.92s_24fps.mp4",
+            "delivered_frames": 358,
+            "duration_s": 14.916666666666666,
+            "audio_sampling_rate": 32000,
+            "media_probe": {
+              "frames": 358,
+              "fps": 24.0,
+              "width": 1344,
+              "height": 768,
+              "audio_streams": 1
+            }
+          }
+        }
+      }
+    },
+    "decode_process": {
+      "wall_s_including_vae_loading": 63.8050985140726,
+      "decoder_source": "/data/zhouxiaoling/anemoi-native-sparse-20261228/worktrees/hopper-release-decode-v2/anemoi/models/minimax_h3/runtime.py",
+      "decoder_source_sha256": "3753a9f651b410f3db8334f71efd1be303e0b3c50765c057cdff2b5d68effa04",
+      "latent_sha256": "63334a0dc7cea5fc4011552f91db6ada833391de1a8c6d51362d56b8c2786fdb"
+    },
+    "config_sha256": "46114dc56a1e73588d380fd1ea62a9cb8309297fb7da3aa9af0e1e17205d5e9f"
+  }
+}

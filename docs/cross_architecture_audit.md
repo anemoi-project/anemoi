@@ -217,17 +217,22 @@ are developed for the cuDNN release.
 
 ## Current BF16 Attention and model-level limits
 
-Recent actual-raw-input BF16 complete Attention, common vector preparation,
+At the earlier audit checkpoint, actual-raw-input BF16 complete Attention, common vector preparation,
 FA4 Dense Prefix and optimized exact Router: owned70.4675ms vs cuDNN65.6285ms.
 The actual correlated timeline gives sparse mainloop medians about49.82/46.24ms
 with resources shown above. The remaining E2E gap includes branch interference,
 not only independently timed sparse mainloops.
 
-The validated full Dense FA4 SM90 denominator is562.1450ms, faster than Torch
+That checkpoint's validated full Dense FA4 SM90 denominator is562.1450ms, faster than Torch
 cuDNN671.6121ms and Torch Flash1040.3015ms. Thus current BF16 Attention speedup
 is7.9774x owned and8.5656x cuDNN. Earlier9–10x used a weaker Dense denominator.
-Historical5090 FP1612.467x is not a matched BF16 comparator. Generation speedup
-and H100 acceptance are unmeasured.
+Historical5090 FP1612.467x is not a matched BF16 comparator.
+
+The final installed-profile31-call repeat records owned66.009ms, cuDNN64.455ms,
+and fastest Dense FA4567.024ms: BF16 S_H2008.590x/8.797x. cuDNN wins18/31
+paired calls; instrumented samples can reverse this small difference. These
+figures supersede the earlier checkpoint rather than changing its denominator.
+H100 acceptance and a matched BF165090 Dense denominator remain unavailable.
 
 The matched10-update BF16 model pilots took602.6389s original peripherals vs
 605.5428s vector+FA4 Prefix. Both used100 owned calls and identical20 verification
@@ -235,6 +240,20 @@ decisions (8Accept/12Reject). Dense warmup forward sums492.6836/494.9992s explai
 2.3156s of the2.9040s total difference, while sparse core totals8.1178/8.4159s
 also fail to establish a model gain. It is incorrect to promote Attention-only
 improvements as generation speedup or describe these as complete49-update runs.
+
+The later full49-update cuDNN Relay run takes1971.838s versus3023.548s native H3
+Torch Flash Dense (1.533x complete denoising); verifier/replay/synchronization
+are included. It records261 ACCEPT/129 REJECT,1950 actual cuDNN calls and
+80.934GiB peak allocated, versus75.286GiB Dense. The first8 updates and final2
+are Dense. Shared-server load and Sparse-only first-use instrumentation are
+recorded; this is not a fastest-full-model-FA4 or H100 result.
+
+Both358-frame exports and GPU quality evaluation finish: PSNR18.428dB,
+SSIM0.719916, LPIPS0.218891 versus Dense. These are not lossless-quality results;
+without a full49-update old-Sparse reference, they do not isolate the effect of
+replacing the backend. Audio numeric SNR3.319dB is not perceptual audio quality.
+See [release evidence](evidence/h3_release_validation.json) and the explicit
+limits in [hopper_cudnn.md](hopper_cudnn.md).
 
 ## Root causes, confidence and revised work
 
@@ -256,18 +275,19 @@ improvements as generation speedup or describe these as complete49-update runs.
    blocks, low-bit operands or mandatory global BHSD copy has been introduced
    in the current owned path. Two independent K/V frontiers do cost shared
    capacity compared with the old aliasing kernel, while enabling async MMA.
-5. **Why current Hopper cuDNN leads:** it has the same native hardware foundation
+5. **Why audited Hopper cuDNN led:** it has the same native hardware foundation
    with a more specialized inner iteration. Remaining measured gap is about
-   3–5ms, not an explanation based on missing WGMMA or high occupancy alone.
+   3–5ms at that checkpoint, subsequently narrowed to about1.55ms in the normal
+   release repeat. This is not explained by missing WGMMA or high occupancy alone.
    Source-feature ablations independently disable prefetch, lean softmax and
    row-aware boxes, using private JIT caches; installed code stays untouched.
-   This separates their contributions before another owned-mainloop change.
-6. **Can complete Attention regain an advantage:** it remains feasible but
-   unproved. Source-guided priorities are to reproduce the real-input table,
-   isolate these inner-loop contributions, and eliminate proven materialization
-   and assembly traffic without adding preparation to the critical path. Any
-   candidate must beat the complete paired path twice and preserve mathematical,
-   route, Prefix, Graph and stream gates. No fixed winner or speedup is promised.
+   This separates their contributions without changing the released cuDNN code.
+6. **Release choice:** the admitted Hopper BF16 path uses cuDNN with Anemoi's
+   retained specialized peripherals. Owned Hopper remains explicitly selectable
+   experimentation; no further owned Mainloop candidates are added. Future
+   peripheral changes require complete paired E2E gains and mathematical,
+   route, Prefix, Graph and stream gates. An owned-kernel win is not a release
+   condition; H100 remains the final hardware acceptance target.
 
 ## Reproduction and outstanding matrix
 
@@ -302,7 +322,8 @@ release chooses cuDNN for admitted SM90 BF16 Q64, retains SM120 original, and
 preserves owned Hopper as explicit experimentation. See [hopper_cudnn.md](hopper_cudnn.md)
 for the actual default profile, current paired results and installation.
 
-Pending: matched BF165090 efficient Dense denominator; H100 hardware; complete
-full49-update H3 quality/generation validation; SM100 real hardware. Full Relay
-Sparse and matched Dense runs are prepared independently and tracked separately
-from historical pilots. Unsupported combinations stay N/A.
+Pending: matched BF165090 efficient Dense denominator; H100 and SM100 hardware;
+full49-update old-Sparse quality comparison; fastest-full-model-FA4 generation
+reference; perceptual audio quality and other model cases. Full Relay Sparse,
+native Dense and GPU quality are complete and tracked separately from historical
+pilots. Unsupported combinations stay N/A.
